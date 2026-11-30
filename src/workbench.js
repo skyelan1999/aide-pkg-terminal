@@ -29,11 +29,11 @@
       if(!dispatching){dispatching=true;queueMicrotask(dispatch);}
     });
   }
-  function enqueueViewer(args={}) {
+  function enqueueViewer(args, useSharedWindow=false) {
     return new Promise((resolve,reject)=>{
       // A popup needs the user's live browser activation. Start immediately
       // when idle and pass queued background polls without breaking single-flight.
-      requests.normal.unshift({tool:'__viewer',args,resolve,reject});
+      requests.normal.unshift({tool:'__viewer',args,useSharedWindow,resolve,reject});
       if(!dispatching){dispatching=true;void dispatch();}
     });
   }
@@ -57,7 +57,7 @@
             }
           }
           let reply;
-          if(job.tool==='__viewer') reply=await (sharedWindow ? bridge.openWindow(args) : bridge.viewer(args));
+          if(job.tool==='__viewer') reply=await (job.useSharedWindow ? bridge.openWindow(args) : bridge.viewer(args));
           else if(job.tool==='__outputStart'){
             const watch=outputWatch;
             if(!watch || watch.subscription!==args.subscription || paused){job.resolve(null);continue;}
@@ -247,6 +247,10 @@
     $('graphical').disabled=!connected||paused||openingGraphical||!rec?.x11ViewerPort;
     $('graphical').title=rec?.x11ViewerPort?'打开此会话的图形窗口':rec?.x11Unavailable||'图形服务尚未启动';
     if (graphicalView && !viewerSession(graphicalView.id, graphicalView.port)) closeGraphical();
+    $('graphical-window').hidden=!graphical||!(sharedWindow||viewerWindow);
+    $('graphical-window').disabled=$('graphical').disabled;
+    $('graphical-detach').hidden=!(sharedWindow||viewerWindow);
+    $('graphical-detach').disabled=!connected||paused||openingGraphical;
     $('capture-toggle').hidden=rec?.kind!=='ssh'||typeof rec.x11CaptureReady!=='boolean';
     $('capture-toggle').disabled=!connected||paused;
     $('capture-toggle').dataset.recording=String(rec?.x11Recording===true);
@@ -256,6 +260,7 @@
     $('empty').hidden=!!rec;
     for(const id of ['new-top','new-empty','new-session'])$(id).disabled=!connected;
     for(const id of ['find','logs','logging'])$(id).disabled=!rec;
+    $('latest-output').disabled=!rec||!connected||paused;
     $('copy-session').disabled=!rec||!connected||paused||copying||!sessionCopyCapable||rec.copyable===false;
     $('copy-session').title=sessionCopyCapable?'仅复制配置 or open an independent connection':'请更新配套 Aide 宿主后使用会话复制';
     $('reconnect-session').disabled=!rec||!connected||paused||running||rec.status==='starting'||sessionReconnecting||relayConnecting||rec.reconnectable===false;
@@ -280,32 +285,43 @@
     pane.hidden=true;
     pane.parentElement.classList.remove('graphical-visible');
   }
-  async function openGraphical(event) {
+  async function openGraphical(event, mode, id=selected) {
     if(!event.isTrusted||openingGraphical)return;
-    const rec = current();
+    const rec = sessions.find(row=>row.id===id);
     if (!rec || rec.kind !== 'ssh' || !rec.x11Enabled) return message('当前会话未启用 X11 图形转发');
-    if (!rec.x11ViewerPort) return message('图形窗口服务尚未就绪');
+    if (!viewerSession(rec.id,rec.x11ViewerPort)||!rec.x11ViewerPort) return message('图形窗口服务尚未就绪');
+    const detached=mode==='window', useSharedWindow=detached&&sharedWindow;
+    if(detached&&!useSharedWindow&&!viewerWindow)return;
     const request=++graphicalRequest,port=rec.x11ViewerPort;
     let openingPane=false;
     openingGraphical=true;
-    $('graphical').disabled=true;
+    for(const control of ['graphical','graphical-window','graphical-detach'])$(control).disabled=true;
     try {
-      const args = sharedWindow ? {view:'graphics',viewerPort:port} : (viewerWindow ? {port,openInWindow:true} : {port});
-      const granted = await enqueueViewer(args);
+      const args=useSharedWindow?{view:'graphics',viewerPort:port}:
+        (detached?{port,openInWindow:true}:{port});
+      const granted=await enqueueViewer(args,useSharedWindow);
       if(request!==graphicalRequest||!viewerSession(rec.id,port))return;
-      if(granted?.protocol!==1||(sharedWindow&&typeof granted.windowOpened!=='boolean'))throw Error('图形窗口响应无效');
-      closeGraphical();
-      if(granted.windowOpened===true)return;
+      if(granted?.protocol!==1||(useSharedWindow&&typeof granted.windowOpened!=='boolean'))throw Error('图形窗口响应无效');
+      const samePane=graphicalView?.id===rec.id&&graphicalView.port===port;
+      if(detached&&granted.windowOpened===true){
+        if(samePane)closeGraphical();
+        return;
+      }
+      if(detached&&samePane&&$('graphical-screen').childElementCount){
+        return message('未能打开独立窗口，已保留分屏画面。');
+      }
       const pane=$('graphical-pane');
+      closeGraphical();
       openingPane=true;
       pane.hidden=false;
       pane.parentElement.classList.add('graphical-visible');
       $('graphical-title').textContent=rec.name;
       $('graphical-title').title=rec.name;
-      const disconnect=AideTerminalViewer.connect(sharedWindow?granted.fallbackUrl:granted.url,{
-        screen:$('graphical-screen'),state:$('graphical-state'),copy:$('graphical-copy'),
+      const disconnect=AideTerminalViewer.connect(useSharedWindow?granted.fallbackUrl:granted.url,{
+        screen:$('graphical-screen'),state:$('graphical-state'),copy:$('graphical-copy'),clearOnDisconnect:true,
       });
       graphicalView={id:rec.id,port,disconnect};
+      if(detached)message('未能打开独立窗口，已在分屏中打开。');
     } catch (error) {
       if(openingPane)closeGraphical();
       if(openingPane||request===graphicalRequest)fail(error);
@@ -630,6 +646,34 @@
   const find=forward=>{const pane=panes.get(selected);if(pane)pane.search[forward?'findNext':'findPrevious']($('search-input').value,{incremental:false});};
   $('search-input').oninput=()=>find(true);$('search-next').onclick=()=>find(true);$('search-prev').onclick=()=>find(false);
   $('search-input').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();find(!event.shiftKey);}};
+  let latestRequest=0, latestSession=null;
+  const latestDialog=$('latest-output-dialog'),latestText=$('latest-output-text'),latestStatus=$('latest-output-status');
+  async function refreshLatestOutput(){
+    const rec=latestSession, request=++latestRequest;
+    if(!rec||!latestDialog.open)return;
+    latestText.value='';$('latest-output-select').disabled=true;$('latest-output-refresh').disabled=true;
+    latestStatus.textContent=rec.name+' · 正在读取…';
+    try{
+      const result=await enqueue('read',{id:rec.id,view:'latest'});
+      if(!latestDialog.open||request!==latestRequest)return;
+      if(result.view!=='latest')throw Error('当前终端插件未返回最近输出，请升级后重试');
+      latestText.value=result.text||'';
+      latestText.scrollTop=0;
+      const basis=!result.text?'暂无保留输出':result.basis==='prompt'?'从最近的 Shell 提示符开始':'未识别到 Shell 提示符，显示末尾';
+      latestStatus.textContent=rec.name+' · '+basis+(result.truncated?' · 已截断，只显示保留的末尾':'');
+      if(result.truncated&&result.prompt)latestStatus.textContent+='（起点：'+result.prompt+'）';
+      $('latest-output-select').disabled=!result.text;
+    }catch(error){if(latestDialog.open&&request===latestRequest)latestStatus.textContent=error.message;}
+    finally{if(latestDialog.open&&request===latestRequest)$('latest-output-refresh').disabled=false;}
+  }
+  $('latest-output').onclick=()=>{
+    const rec=current();if(!rec||!connected||paused)return;
+    latestSession={id:rec.id,name:rec.name};latestDialog.showModal();void refreshLatestOutput();
+  };
+  $('latest-output-refresh').onclick=()=>void refreshLatestOutput();
+  $('latest-output-select').onclick=()=>{latestText.focus();latestText.select();};
+  $('latest-output-close').onclick=()=>latestDialog.close();
+  latestDialog.onclose=()=>{++latestRequest;latestSession=null;latestText.value='';latestStatus.textContent='';};
   $('logs').onclick=async()=>{
     const rec=current();if(!rec)return;const id=rec.id;
     $('logs-dialog').showModal();$('log-files').textContent='正在读取…';$('log-progress').textContent='';
@@ -773,7 +817,9 @@
     }
   });
   window.parent.postMessage({type:'aide.workbench.theme.ready',protocol:1},'*');
-  $('graphical').onclick=openGraphical;
+  $('graphical').onclick=event=>openGraphical(event,'split');
+  $('graphical-window').onclick=event=>openGraphical(event,'window');
+  $('graphical-detach').onclick=event=>openGraphical(event,'window',graphicalView?.id);
   $('graphical-close').onclick=closeGraphical;
   window.addEventListener('pagehide',()=>{closeGraphical();stopped=true;stopOutputWatch(false);clearTimeout(pollTimer);bridge.close();pendingInput.clear();});
   render();bridge.connect().then(info=>{

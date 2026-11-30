@@ -4,10 +4,65 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const {spawn} = require('node:child_process');
 const readline = require('node:readline');
+const {stripVTControlCharacters} = require('node:util');
 const HISTORY = 512 * 1024, PAGE = 64 * 1024, MAX_SESSIONS = 32, MAX_ACTIVE = 16;
 const LOG_BYTES = 2 * 1024 * 1024, LOG_FILES = 4;
 const ECHO_WAIT_MS = 32, RELAY_WORKBENCH_ECHO_WAIT_MS = 96, RELAY_ECHO_RETRY_MS = 1500;
 const OUTPUT_WATCH_MS = 200, MAX_OUTPUT_WAITS = 8;
+
+const LATEST_BYTES = 64 * 1024;
+const PROMPT_SHELLS = new Set(['local','workspace','ssh','telnet']);
+const PROMPTS = [
+  /^(?:\([\w.-]{1,48}\) )?[\w.-]+@[\w.-]+:[^\n]{0,1024}?[$#](?=$|[ \t])/,
+  /^\[[\w.-]+@[\w.-]+(?: [^\n\]]{1,1024})?\][$#](?=$|[ \t])/,
+  /^(?:\([\w.-]{1,48}\) )?[\w.-]+@[\w.-]+ [^\n]{1,1024}?%(?=$|[ \t])/,
+  /^PS [A-Za-z]:\\[^\n]{0,1024}?>/,
+];
+const LOG_PREFIX = /^\[(?:\d+ ?(?:\d{4}-\d\d-\d\dT[^\]\n]+Z)?|\d{4}-\d\d-\d\dT[^\]\n]+Z)\] /;
+function newestOutput(rec,limit) {
+  // rec.history is already bounded and is restored from retained log volumes
+  // when loading a stopped session. Never read new files or issue PTY input.
+  let transcript=rec.history.toString('utf8');
+  if(rec.base>0) {
+    const newline=transcript.indexOf('\n');
+    if(newline>=0)transcript=transcript.slice(newline+1);
+    else transcript=transcript.replace(/^\uFFFD+/,'');
+  }
+  // This is a text excerpt, not a second terminal emulator. Strip control
+  // sequences and keep carriage-return redraws as separate visible lines.
+  const visible=transcript.replace(/(?:\x1b\]|\x9d)[^\r\n\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)/g,'')
+    .replace(/\x1b[PX^_][^\r\n\x1b\x9c]*(?:\x1b\\|\x9c)/g,'');
+  const lines=stripVTControlCharacters(visible).replace(/\r\n?/g,'\n')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g,'').split('\n');
+  while(lines.at(-1)==='')lines.pop();
+  let boundary=0, latest=-1, command=-1;
+  for(let i=lines.length-1;i>=0;i--) {
+    const line=lines[i].replace(LOG_PREFIX,'');
+    if(/^\[重新连接 · \d{4}-\d\d-\d\dT[^\]\n]+Z\]$/.test(line)){boundary=i+1;break;}
+    if(!PROMPT_SHELLS.has(rec.kind))continue;
+    const match=PROMPTS.map(pattern=>pattern.exec(line)).find(Boolean);
+    if(!match)continue;
+    if(latest<0)latest=i;
+    if(line.slice(match[0].length).trim()){command=i;break;}
+  }
+  const anchor=command>=0?command:latest;
+  const retained=anchor>=0?anchor:boundary;
+  let start=Math.max(retained,lines.length-limit),bytes=0,end=lines.length;
+  for(let i=end-1;i>=start;i--) {
+    const size=Buffer.byteLength(lines[i],'utf8')+(i<end-1?1:0);
+    if(bytes+size>LATEST_BYTES){start=i+1;break;}
+    bytes+=size;
+  }
+  let result=lines.slice(start,end).join('\n'), partial=false;
+  if(!result&&end>retained&&start===end) {
+    const raw=Buffer.from(lines[end-1]);
+    let offset=raw.length-LATEST_BYTES;
+    while((raw[offset]&0xc0)===0x80)offset++;
+    result=raw.subarray(offset).toString('utf8');partial=true;
+  }
+  return {view:'latest',basis:anchor>=0?'prompt':'tail',prompt:anchor>=0?Array.from(lines[anchor]).slice(0,512).join(''):null,
+    text:result,lineCount:partial?1:end-start,limit,truncated:partial||start>retained||(anchor<0&&boundary===0&&rec.base>0)};
+}
 
 function waitForOutput(rec, delay) {
   return new Promise(resolve => {
@@ -736,7 +791,13 @@ class Sessions {
     return {session:this.public(rec),requiresReconnect:reconnect};
   }
   read(workspace,args) {
-    const space=this.space(workspace),rec=this.get(space,args.id,workspace),limit=integer(args.limit,100,1,500),fromTime=args.fromTime===undefined?null:Date.parse(args.fromTime),toTime=args.toTime===undefined?null:Date.parse(args.toTime);
+    const space=this.space(workspace),rec=this.get(space,args.id,workspace);
+    if(args.view==='latest'){
+      if(['fromLine','toLine','fromTime','toTime'].some(key=>args[key]!==undefined))throw Error('最近输出不能与行号或时间范围一起查询');
+      return newestOutput(rec,integer(args.limit,120,1,500));
+    }
+    if(args.view!==undefined&&args.view!=='range')throw Error('会话输出读取方式无效');
+    const limit=integer(args.limit,100,1,500),fromTime=args.fromTime===undefined?null:Date.parse(args.fromTime),toTime=args.toTime===undefined?null:Date.parse(args.toTime);
     if(args.fromTime!==undefined&&!Number.isFinite(fromTime)||args.toTime!==undefined&&!Number.isFinite(toTime))throw Error('时间须为可解析的 ISO 时间');
     if(fromTime!==null||toTime!==null){if(args.fromLine!==undefined||args.toLine!==undefined)throw Error('行范围和时间范围请分开查询');}
     const first=integer(args.fromLine,1,1,Number.MAX_SAFE_INTEGER),last=args.toLine===undefined?Number.MAX_SAFE_INTEGER:integer(args.toLine,first,1,Number.MAX_SAFE_INTEGER);if(last<first)throw Error('结束行不能早于起始行');
