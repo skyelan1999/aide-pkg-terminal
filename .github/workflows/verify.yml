@@ -67,6 +67,8 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the current candidate ZIP
+        run: npm run build && python3 scripts/package.py
       - run: docker build --file test/Dockerfile.x11 --tag terminal-x11-qa .
       - name: Render real X clients from the versioned runtime ZIP
         run: |
@@ -75,7 +77,7 @@ jobs:
             --mount "type=bind,src=$PWD,dst=/work,readonly" --workdir /work \
             -e AIDE_X11_QA_CONTAINER=1 -e AIDE_EVIDENCE_DIR=/tmp/terminal-real-x11-evidence \
             --entrypoint python3 terminal-x11-qa scripts/test-x11-live.py \
-            python3 scripts/verify_package.py "packages/v${version}/aide-pkg-terminal-v${version}.zip" --live-x11
+            python3 scripts/verify_package.py "dist/aide-pkg-terminal-v${version}-candidate.zip" --live-x11
       - name: Collect isolated X11 evidence and remove the test container
         if: always()
         run: |
