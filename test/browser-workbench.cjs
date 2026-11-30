@@ -1,4 +1,5 @@
 'use strict';
+const openWorkbenchOverflow = require('./open-workbench-overflow.cjs');
 // Run against an isolated candidate Aide. Never prints its token or SSH password.
 const {chromium}=require('playwright'),{Server}=require('ssh2');
 const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict'),crypto=require('node:crypto');
@@ -63,8 +64,8 @@ async function until(fn,label,timeout=10000){const end=Date.now()+timeout;while(
   assert.equal(errors.length,0,errors.join('\n'));
   // Clean up only the sessions this acceptance created; retain their logs for evidence.
   for(const id of created){await frame().locator('.session[data-session-id="'+id+'"]').click();if(await frame().locator('#close-session').isEnabled()){await frame().locator('#close-session').click();await frame().locator('#confirm-accept').click();await until(()=>frame().locator('#close-session').isDisabled(),'session ended');}}
-  await frame().locator('.session[data-session-id="'+b+'"]').click();await frame().locator('#delete-session').click();await frame().locator('#confirm-cancel').click();assert.equal(await frame().locator('.session[data-session-id="'+b+'"]').count(),1);
-  await frame().locator('#delete-session').click();await frame().locator('#confirm-accept').click();await until(async()=>await frame().locator('.session[data-session-id="'+b+'"]').count()===0,'confirmed deletion');
+  await frame().locator('.session[data-session-id="'+b+'"]').click();await openWorkbenchOverflow(frame());await frame().locator('#delete-session').click();await frame().locator('#confirm-cancel').click();assert.equal(await frame().locator('.session[data-session-id="'+b+'"]').count(),1);
+  await openWorkbenchOverflow(frame());await frame().locator('#delete-session').click();await frame().locator('#confirm-accept').click();await until(async()=>await frame().locator('.session[data-session-id="'+b+'"]').count()===0,'confirmed deletion');
   await page.getByRole('button',{name:'关闭工作台',exact:true}).click();
   fs.writeFileSync(path.join(output,'browser-result.json'),JSON.stringify({status:'PASS',browser:await browser.version(),calls,renewals,checks:['session search, empty result and running/SSH filters','local PTY input','session isolation','background after close','140 calls with renewal','output search','parent-mediated log download','professional dark','classic light','SSH host confirmation and password','390px mobile switch','reload recovery','explicit session close','cancel and confirm log deletion'],errors},null,2)+'\n');
   console.log('PASS: Chromium workbench acceptance;',calls,'real calls,',renewals,'renewals');

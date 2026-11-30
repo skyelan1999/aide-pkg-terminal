@@ -33,7 +33,8 @@
     return new Promise((resolve,reject)=>{
       // A popup needs the user's live browser activation. Start immediately
       // when idle and pass queued background polls without breaking single-flight.
-      requests.normal.unshift({tool:'__viewer',args,useSharedWindow,resolve,reject});
+      const viewerIntent=useSharedWindow?bridge.reserveViewer?.(args):undefined;
+      requests.normal.unshift({tool:'__viewer',args,useSharedWindow,viewerIntent,resolve,reject});
       if(!dispatching){dispatching=true;void dispatch();}
     });
   }
@@ -57,7 +58,7 @@
             }
           }
           let reply;
-          if(job.tool==='__viewer') reply=await (job.useSharedWindow ? bridge.openWindow(args) : bridge.viewer(args));
+          if(job.tool==='__viewer') reply=await (job.useSharedWindow ? bridge.openWindow(args,job.viewerIntent) : bridge.viewer(args));
           else if(job.tool==='__outputStart'){
             const watch=outputWatch;
             if(!watch || watch.subscription!==args.subscription || paused){job.resolve(null);continue;}
@@ -230,6 +231,8 @@
     $('connection-name').textContent=rec?.name||'开始新的连接';
     $('connection-kind').textContent=rec?rec.kind.toUpperCase():'TERMINAL';
     $('detail-state').textContent=rec?(labels[rec.status]||rec.status):'尚未连接';
+    $('connection-dot').classList.toggle('live',running);
+    $('connection-dot').title=$('detail-state').textContent;
     $('detail-state').style.color=running?'var(--positive)':'var(--muted)';
     $('detail-kind').textContent=rec?(kinds[rec.kind]||rec.kind)+(rec.x11Unavailable?' / X11 不可用':rec.x11Trusted?' / X11 · OpenGL':rec.x11Enabled?' / X11 已请求':'')+(rec.copiedFrom?' / 副本':'')+(rec.relayEnabled?' · 中继模式':''):'—';
     $('session-visible').disabled=!rec||paused;$('session-visible').checked=!!rec&&rec.visibleToAide!==false;
@@ -800,7 +803,35 @@
   for(const button of document.querySelectorAll('[data-filter]'))button.onclick=()=>{sessionFilter=button.dataset.filter;render();};
   $('sidebar-toggle').setAttribute('aria-expanded','false');
   $('sidebar-toggle').onclick=()=>{const open=document.body.classList.toggle('sidebar-open');$('sidebar-toggle').setAttribute('aria-expanded',String(open));if(open)$('session-search').focus();};
-  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!document.querySelector('dialog[open]')){document.body.classList.remove('sidebar-open');$('sidebar-toggle').setAttribute('aria-expanded','false');if(!$('search-bar').hidden)$('search-close').click();}});
+  const overflow=$('tool-overflow'), inspector=$('connection-inspector'), inspectorToggle=$('inspector-toggle');
+  const setInspector=(open,restoreFocus=false)=>{
+    inspector.hidden=!open;
+    inspectorToggle.setAttribute('aria-expanded',String(open));
+    if(open)$('inspector-close').focus();
+    else if(restoreFocus)inspectorToggle.focus();
+  };
+  inspectorToggle.onclick=()=>setInspector(inspector.hidden,true);
+  $('inspector-close').onclick=()=>setInspector(false,true);
+  overflow.addEventListener('click',event=>{
+    if(!event.target.closest('.overflow-panel button'))return;
+    // Return dialogs to the still-visible disclosure, not to a hidden action.
+    overflow.querySelector('summary').focus();
+    overflow.open=false;
+  },true);
+  document.addEventListener('click',event=>{
+    if(overflow.open&&!overflow.contains(event.target))overflow.open=false;
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='Escape'||document.querySelector('dialog[open]'))return;
+    if(overflow.open&&overflow.contains(document.activeElement)){
+      overflow.open=false;
+      overflow.querySelector('summary').focus();
+    }else if(!inspector.hidden&&inspector.contains(document.activeElement)){
+      setInspector(false,true);
+    }else return;
+    event.preventDefault();
+  });
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!event.defaultPrevented&&!document.querySelector('dialog[open]')){document.body.classList.remove('sidebar-open');$('sidebar-toggle').setAttribute('aria-expanded','false');if(!$('search-bar').hidden)$('search-close').click();}});
   new ResizeObserver(fitSelected).observe($('terminal-area'));
   window.addEventListener('message',event=>{
     if(event.source!==window.parent)return;
