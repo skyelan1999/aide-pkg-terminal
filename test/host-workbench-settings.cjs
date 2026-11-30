@@ -1,4 +1,5 @@
 'use strict';
+const openWorkbenchOverflow = require('./open-workbench-overflow.cjs');
 const {chromium}=require('playwright');
 const fs=require('node:fs'),path=require('node:path');
 const base=process.env.AIDE_TEST_URL,data=process.env.AIDE_TEST_DATA;
@@ -31,7 +32,7 @@ if(!base||!data)throw Error('AIDE_TEST_URL and AIDE_TEST_DATA are required');
   }
   if(!target)throw Error('需要一个 SSH 会话作为设置验收夹具');
   const oldName=await f('#connection-name').textContent();
-  await f('#display-settings').click();await page.waitForTimeout(250);
+  await openWorkbenchOverflow(frame);await f('#display-settings').click();await page.waitForTimeout(250);
   if(process.env.AIDE_TEST_EVIDENCE)await page.screenshot({path:process.env.AIDE_TEST_EVIDENCE});
   const checks={
     dialogOpen:await f('#settings-dialog').evaluate(el=>el.open),
@@ -54,7 +55,7 @@ if(!base||!data)throw Error('AIDE_TEST_URL and AIDE_TEST_DATA are required');
   await f('#settings-save').click();await page.waitForTimeout(700);
   checks.saved=(await f('#connection-name').textContent())===oldName+' · 设置';
   checks.closed=!(await f('#settings-dialog').evaluate(el=>el.open));
-  await f('#display-settings').click();await page.waitForTimeout(200);
+  await openWorkbenchOverflow(frame);await f('#display-settings').click();await page.waitForTimeout(200);
   checks.displayPersisted=await f('#show-line-numbers').isChecked();
   await f('#show-line-numbers').uncheck();
   await f('#set-name').fill(oldName);

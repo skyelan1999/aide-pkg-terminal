@@ -25,13 +25,17 @@ function hostPage(mode) {
 <script>
 const mode=${JSON.stringify(mode)}, sessions=${JSON.stringify(fixtureSessions)}, frame=document.querySelector('iframe');
 const sharedWindow=mode?.startsWith('shared-');
-window.received={viewer:[],input:[],inputArgs:[],polls:[],outputStarts:[],outputStops:[]};
+window.received={viewer:[],intents:[],input:[],inputArgs:[],polls:[],outputStarts:[],outputStops:[]};
 window.addEventListener('message',event=>{
   if(event.source!==frame.contentWindow||event.data?.type!=='aide.workbench.ready')return;
   const channel=new MessageChannel();
   window.outputEvent=event=>channel.port1.postMessage({protocol:1,...event});
   channel.port1.onmessage=e=>{
     const {requestId,method,tool,arguments:args}=e.data;
+    if(method==='terminal.viewer.intent'){
+      window.received.intents.push({view:e.data.view,port:e.data.viewerPort,nonce:e.data.nonce,active:navigator.userActivation.isActive});
+      return;
+    }
     const result={};
     if(method==='viewer.open'||method==='window.open'){
       window.received.viewer.push({method,args});
@@ -44,6 +48,10 @@ window.addEventListener('message',event=>{
       }
       result.protocol=1;
       if(sharedCall){
+        if(mode==='shared-reserve'){
+          window.queuedViewer={nonce:e.data.viewerIntent,active:navigator.userActivation.isActive};
+          result.windowOpened=window.received.intents.some(intent=>intent.active&&intent.nonce===e.data.viewerIntent);
+        }
         result.windowOpened=result.windowOpened===true;
         if(!result.windowOpened)result.fallbackUrl=mode==='shared-invalid'?'/plugin-viewer/short/websockify':${JSON.stringify(socketPath)};
       }else{
@@ -68,12 +76,16 @@ window.addEventListener('message',event=>{
       }
     } else if(tool==='terminal_session_input'){
       window.received.input.push(args.data);window.received.inputArgs.push(args);
+      if(mode==='shared-reserve'){
+        window.finishInput=()=>channel.port1.postMessage({requestId,status:'result',result});
+        return;
+      }
     }
     channel.port1.postMessage({requestId,status:'result',result});
   };
   frame.contentWindow.postMessage({type:'aide.workbench.connect',protocol:1,pluginId:'terminal',
     capabilities:['bridge.renew','daemon.detach',...(mode==='legacy'?[]:['viewer.window']),
-      ...(sharedWindow?['window.open']:[]),...(mode==='push'?['terminal.output']:[])],
+      ...(sharedWindow?['window.open']:[]),...(mode==='shared-reserve'?['terminal.viewer.intent']:[]),...(mode==='push'?['terminal.output']:[])],
     tools:['terminal_session_poll','terminal_session_input','terminal_session_resize']
   },'*',[channel.port2]);
 },{once:false});
@@ -172,7 +184,7 @@ async function verifyMode(browser,base,mode,sockets) {
     await page.goto(base+'/?mode='+mode);
     const frame=page.frameLocator('iframe[title="Terminal test frame"]');
     const button=frame.locator('#graphical'),pane=frame.locator('#graphical-pane');
-    await frame.locator('#detail-state').filter({hasText:'运行中'}).waitFor();
+    await frame.locator('#detail-state').filter({hasText:'运行中'}).waitFor({state:'attached'});
     assert.equal(await pane.isVisible(),false,'initial X11 session leaves viewer closed');
     assert.deepEqual(await page.evaluate(()=>window.received.viewer),[]);
     const popupMode=mode==='popup'||mode==='shared-popup';
@@ -317,6 +329,32 @@ async function verifyOutputPush(browser, base) {
   } finally { await page.close(); }
 }
 
+async function verifyQueuedViewerGesture(browser,base) {
+  const page=await browser.newPage({viewport:{width:1440,height:960}});
+  try {
+    await page.goto(base+'/?mode=shared-reserve');
+    const frame=page.frameLocator('iframe[title="Terminal test frame"]');
+    const pane=frame.locator('#graphical-pane');
+    await frame.locator('#graphical').click();
+    await pane.getByText('图形已连接',{exact:true}).waitFor();
+    await frame.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea').press('x');
+    await page.waitForFunction(()=>!!window.finishInput);
+    await pane.locator('#graphical-detach').click();
+    await page.waitForFunction(()=>window.received.intents.length===1);
+    const intent=await page.evaluate(()=>window.received.intents[0]);
+    assert.deepEqual([intent.view,intent.port,intent.active],['graphics',5701,true]);
+    assert.match(intent.nonce,/^[a-f0-9]{32}$/);
+    assert.equal(await page.evaluate(()=>window.received.viewer.length),1,'detach waits for pending input while intent is sent immediately');
+    // The mock releases input from its own timer, not an evaluation with a
+    // simulated user gesture. The subsequent call must have no live gesture.
+    await page.evaluate(()=>setTimeout(()=>window.finishInput(),5500));
+    await new Promise(resolve=>setTimeout(resolve,6200));
+    await pane.waitFor({state:'hidden',timeout:10000});
+    assert.deepEqual(await page.evaluate(()=>window.queuedViewer),{nonce:intent.nonce,active:false});
+    console.log('PASS: trusted detach immediately reserves a native gesture while Terminal input is pending');
+  } finally { await page.close(); }
+}
+
 (async()=>{
   const server=http.createServer((req,res)=>{
     const url=new URL(req.url,'http://127.0.0.1');
@@ -334,13 +372,14 @@ async function verifyOutputPush(browser, base) {
     sockets.handleUpgrade(req,socket,head,mockRFB);
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
-  const browser=await chromium.launch({headless:true});
+  const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
   try {
     const base='http://127.0.0.1:'+server.address().port;
     for(const mode of ['legacy','popup','blocked','shared-inline','shared-popup','shared-blocked','shared-invalid']){
       await verifyMode(browser,base,mode,sockets);
     }
     await verifyOutputPush(browser,base);
+    await verifyQueuedViewerGesture(browser,base);
   } finally {
     await browser.close();
     for(const socket of sockets.clients)socket.terminate();

@@ -1,4 +1,5 @@
 'use strict';
+const openWorkbenchOverflow = require('./open-workbench-overflow.cjs');
 // Visual and responsive acceptance of the actual sandboxed plugin in an isolated host.
 const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
 const base=process.env.AIDE_TEST_URL,data=process.env.AIDE_TEST_DATA,out=process.env.AIDE_EVIDENCE_DIR;
@@ -6,7 +7,7 @@ if(!base||!data||!out)throw Error('Set isolated AIDE_TEST_URL, AIDE_TEST_DATA an
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function until(fn,label){for(let i=0;i<250;i++){if(await fn())return;await sleep(40);}throw Error('Timed out: '+label);}
 (async()=>{
- fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({executablePath:'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+ fs.mkdirSync(out,{recursive:true});const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH||'/usr/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
  const errors=[],checks=[];let frame,id,page;
  try{
   const ctx=await browser.newContext({ignoreHTTPSErrors:true,locale:'zh-CN',viewport:{width:1440,height:960}});page=await ctx.newPage();page.on('pageerror',e=>errors.push(e.message));
@@ -16,7 +17,7 @@ async function until(fn,label){for(let i=0;i<250;i++){if(await fn())return;await
   await frame.locator('#new-top').click();await frame.locator('input[name=name]').fill('本地开发环境');await frame.locator('#create-submit').click();await until(()=>frame.locator('#create-dialog').evaluate(d=>!d.open),'create');id=await frame.locator('.session.active').getAttribute('data-session-id');
   await frame.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea').focus();await page.keyboard.type("printf '\\n'; uname -srm; printf '\\n'; python3 --version; printf '\\n'; ls -lh plugins/terminal/");await page.keyboard.press('Enter');
   await until(async()=>/manifest.json/.test(await frame.locator('.terminal-pane:not([hidden]) .xterm-accessibility-tree').innerText()),'real shell output');
-  assert(await frame.locator('.inspector').isVisible());assert.equal(await frame.locator('#detail-kind').innerText(),'本地 Shell / PTY');assert.equal(await frame.locator('#detail-state').innerText(),'运行中');
+  assert(await frame.locator('.inspector').isHidden());await frame.locator('#inspector-toggle').click();assert(await frame.locator('.inspector').isVisible());assert.equal(await frame.locator('#detail-kind').innerText(),'本地 Shell / PTY');assert.equal(await frame.locator('#detail-state').innerText(),'运行中');await frame.locator('#inspector-close').press('Escape');assert(await frame.locator('.inspector').isHidden());
   for(const [theme,palette,name] of [['dark','blue','professional-dark'],['light','blue','professional-light'],['dark','green','classic-dark'],['light','green','classic-light']]){
    await page.evaluate(({theme,palette})=>{window.aideUI.set('theme',theme);window.aideUI.set('palette',palette);},{theme,palette});await until(()=>frame.locator('html').getAttribute('data-theme').then(v=>v===theme),'theme');await sleep(350);
    await page.screenshot({path:path.join(out,name+'.png')});
@@ -35,7 +36,7 @@ async function until(fn,label){for(let i=0;i<250;i++){if(await fn())return;await
   }
   assert.equal(errors.length,0);fs.writeFileSync(path.join(out,'layout-result.json'),JSON.stringify({status:'PASS',browser:await browser.version(),checks,errors},null,2)+'\n');console.log('PASS: 4 themes, contrast, 3 viewport sizes, mobile search and Escape');
  }finally{
-  if(id&&frame){try{if(await frame.locator('#close-session').isEnabled()){await frame.locator('#close-session').click();await frame.locator('#confirm-accept').click();await until(()=>frame.locator('#close-session').isDisabled(),'cleanup');}await frame.locator('#delete-session').click();await frame.locator('#confirm-accept').click();await until(()=>frame.locator('.session[data-session-id="'+id+'"]').count().then(n=>n===0),'remove layout test session');}catch(e){console.error('Session cleanup: '+e.message);}}
+  if(id&&frame){try{if(await frame.locator('#close-session').isEnabled()){await frame.locator('#close-session').click();await frame.locator('#confirm-accept').click();await until(()=>frame.locator('#close-session').isDisabled(),'cleanup');}await openWorkbenchOverflow(frame);await frame.locator('#delete-session').click();await frame.locator('#confirm-accept').click();await until(()=>frame.locator('.session[data-session-id="'+id+'"]').count().then(n=>n===0),'remove layout test session');}catch(e){console.error('Session cleanup: '+e.message);}}
   if(page&&!page.isClosed()){const close=page.getByRole('button',{name:'关闭工作台',exact:true});if(await close.isVisible().catch(()=>false))await close.click().catch(()=>{});}
   await browser.close();
  }
