@@ -33,6 +33,21 @@ const out=process.env.AIDE_EVIDENCE_DIR||path.join(__dirname,'../.agent-state/se
     checks.push('real Telnet create/copy-and-connect, independent close and browser keyboard input');
     await page.locator('#copy-session').click();await page.locator('#copy-name').fill('Saved browser copy');await page.locator('#copy-settings').click();await page.waitForFunction(()=>!document.getElementById('copy-dialog').open);const saved=f.m.list(f.ui).sessions.find(r=>r.name==='Saved browser copy');assert.equal(saved.status,'saved');assert(await page.locator('[data-session-id="'+saved.id+'"]').count());assert.equal(f.output(saved.id),'');
     checks.push('copy settings has independent saved profile, empty history and visible row');
+    await page.locator('[data-session-id="'+workspaceID+'"]').click();
+    f.m.output(space,space.records.get(workspaceID),Buffer.from('demo@board:~/app$ old\r\nprevious command\r\n\x1b[32mdemo@board:~/app$\x1b[0m printf \"fixture\"\r\nfixture\r\ndemo@board:~/app$ '));
+    await page.locator('#latest-output').click();
+    await page.waitForFunction(()=>document.getElementById('latest-output-status').textContent.includes('从最近'));
+    assert.deepEqual(await page.locator('#latest-output-text').inputValue(),'demo@board:~/app$ printf "fixture"\nfixture\ndemo@board:~/app$ ');
+    await page.locator('#latest-output-select').click();
+    assert((await page.locator('#latest-output-text').evaluate(el=>el.selectionEnd-el.selectionStart))>0);
+    await page.locator('#latest-output-close').click();
+    await page.locator('[data-session-id="'+saved.id+'"]').click();
+    await page.locator('#latest-output').click();
+    await page.waitForFunction(()=>document.getElementById('latest-output-status').textContent.includes('暂无'));
+    assert.equal(await page.locator('#latest-output-text').inputValue(),'');
+    await page.locator('#latest-output-close').click();
+    checks.push('latest output uses the permitted read API, strips color, keeps the final prompt; switching to a saved session clears previous text');
+
     for(const width of [1440,390])for(const theme of ['dark','light']){
       await page.setViewportSize({width,height:1000});await page.evaluate(theme=>window.postMessage({type:'aide.workbench.theme',protocol:1,theme,colors:theme==='light'?{bg:'#fff',panel:'#f5f6f8',text:'#222',muted:'#555',line:'#ccc'}:{bg:'#101620',panel:'#151d29',text:'#e1e7ef',muted:'#90a0b5',line:'#293547'}},'*'),theme);
       await page.locator('#copy-session').click();const bounds=await page.locator('#copy-dialog').boundingBox();assert(bounds.x>=0&&bounds.x+bounds.width<=width+1,'copy dialog fits '+width);await page.screenshot({path:path.join(out,'copy-'+width+'-'+theme+'.png')});await page.locator('#copy-cancel').click();

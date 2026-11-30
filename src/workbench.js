@@ -256,6 +256,7 @@
     $('empty').hidden=!!rec;
     for(const id of ['new-top','new-empty','new-session'])$(id).disabled=!connected;
     for(const id of ['find','logs','logging'])$(id).disabled=!rec;
+    $('latest-output').disabled=!rec||!connected||paused;
     $('copy-session').disabled=!rec||!connected||paused||copying||!sessionCopyCapable||rec.copyable===false;
     $('copy-session').title=sessionCopyCapable?'仅复制配置 or open an independent connection':'请更新配套 Aide 宿主后使用会话复制';
     $('reconnect-session').disabled=!rec||!connected||paused||running||rec.status==='starting'||sessionReconnecting||relayConnecting||rec.reconnectable===false;
@@ -630,6 +631,34 @@
   const find=forward=>{const pane=panes.get(selected);if(pane)pane.search[forward?'findNext':'findPrevious']($('search-input').value,{incremental:false});};
   $('search-input').oninput=()=>find(true);$('search-next').onclick=()=>find(true);$('search-prev').onclick=()=>find(false);
   $('search-input').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();find(!event.shiftKey);}};
+  let latestRequest=0, latestSession=null;
+  const latestDialog=$('latest-output-dialog'),latestText=$('latest-output-text'),latestStatus=$('latest-output-status');
+  async function refreshLatestOutput(){
+    const rec=latestSession, request=++latestRequest;
+    if(!rec||!latestDialog.open)return;
+    latestText.value='';$('latest-output-select').disabled=true;$('latest-output-refresh').disabled=true;
+    latestStatus.textContent=rec.name+' · 正在读取…';
+    try{
+      const result=await enqueue('read',{id:rec.id,view:'latest'});
+      if(!latestDialog.open||request!==latestRequest)return;
+      if(result.view!=='latest')throw Error('当前终端插件未返回最近输出，请升级后重试');
+      latestText.value=result.text||'';
+      latestText.scrollTop=0;
+      const basis=!result.text?'暂无保留输出':result.basis==='prompt'?'从最近的 Shell 提示符开始':'未识别到 Shell 提示符，显示末尾';
+      latestStatus.textContent=rec.name+' · '+basis+(result.truncated?' · 已截断，只显示保留的末尾':'');
+      if(result.truncated&&result.prompt)latestStatus.textContent+='（起点：'+result.prompt+'）';
+      $('latest-output-select').disabled=!result.text;
+    }catch(error){if(latestDialog.open&&request===latestRequest)latestStatus.textContent=error.message;}
+    finally{if(latestDialog.open&&request===latestRequest)$('latest-output-refresh').disabled=false;}
+  }
+  $('latest-output').onclick=()=>{
+    const rec=current();if(!rec||!connected||paused)return;
+    latestSession={id:rec.id,name:rec.name};latestDialog.showModal();void refreshLatestOutput();
+  };
+  $('latest-output-refresh').onclick=()=>void refreshLatestOutput();
+  $('latest-output-select').onclick=()=>{latestText.focus();latestText.select();};
+  $('latest-output-close').onclick=()=>latestDialog.close();
+  latestDialog.onclose=()=>{++latestRequest;latestSession=null;latestText.value='';latestStatus.textContent='';};
   $('logs').onclick=async()=>{
     const rec=current();if(!rec)return;const id=rec.id;
     $('logs-dialog').showModal();$('log-files').textContent='正在读取…';$('log-progress').textContent='';
