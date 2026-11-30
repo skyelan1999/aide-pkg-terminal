@@ -1,6 +1,6 @@
 # Terminal · Aide 设备终端工作台
 
-**1.8.10 候选，实际发行状态以 GitHub Release 为准。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
+**1.8.11 候选，实际发行状态以 GitHub Release 为准。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
 
 ## 中继交互性能（1.8.1）
 
@@ -33,7 +33,7 @@ Aide 可按授权可见的会话调用 `terminal_session_capture`，包括 `scre
 
 直连和中继 SSH 的「自动启用图形窗口」都为会话分配独立、带认证的 X Server，支持 RViz 等 OpenGL 应用。远端应用可以访问该会话的专用画面，请核对 SSH 主机指纹。外部 DISPLAY 和自定义 Xauthority 继续使用受限转发。剪贴板需手动复制或粘贴。
 
-连接后可从工具栏点击「图形窗口」。支持统一窗口的 Aide 通过宿主打开独立图形窗口，旧版 Aide 沿用原有图形窗口入口。弹窗受限时，画面在终端旁边显示，窄屏采用上下排列。两种方式都可以继续使用终端输入。
+连接后，工具栏「图形分屏」让左边显示终端、右边显示图形，窄屏采用上下排列。支持独立窗口的 Aide 还会显示「独立图形窗口」，也可以从分屏标题栏点「独立打开」移出当前画面。弹窗受限时保留或打开分屏。切换视图只重新连接显示，不重启 SSH、X Server 或远程应用；关闭独立窗口后可从原终端重新打开分屏。
 
 已结束、中断或连接失败的会话，可在顶部点击 **重新连接**。沿用原会话 ID、名称、目标、认证方式、私钥引用、中继配置、日志开关和对 Aide 的可见性，继续保留历史日志；密码/私钥口令仍需在终端重新输入。重新连接会创建新的远端连接或 Shell，不恢复上次 Shell 内存状态，也不自动重放旧命令。运行中禁用此按钮，连接失败后可再次手动重试。
 

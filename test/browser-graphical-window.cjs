@@ -177,7 +177,16 @@ async function verifyMode(browser,base,mode,sockets) {
     assert.deepEqual(await page.evaluate(()=>window.received.viewer),[]);
     const popupMode=mode==='popup'||mode==='shared-popup';
     const popupPromise=popupMode?page.waitForEvent('popup',{timeout:4000}):null;
-    await button.click();
+    if(mode==='legacy')assert.equal(await frame.locator('#graphical-window').isVisible(),false);
+    if(mode==='shared-popup'){
+      await button.click();
+      await pane.getByText('图形已连接',{exact:true}).waitFor();
+      await pane.locator('#graphical-detach').click();
+    }else if(popupMode||mode.includes('blocked')||mode==='shared-invalid'){
+      await frame.locator('#graphical-window').click();
+    }else{
+      await button.click();
+    }
     if(popupPromise){
       const popup=await popupPromise;
       popup.on('pageerror',error=>errors.push(error.message));
@@ -203,6 +212,11 @@ async function verifyMode(browser,base,mode,sockets) {
       assert.equal(await frame.locator('#terminal-area').isVisible(),true);
       await frame.locator('#terminal .terminal-pane:not([hidden]) .xterm-helper-textarea').press('x');
       await page.waitForFunction(()=>window.received.input.join('').includes('x'));
+      if(mode==='shared-popup'){
+        await button.click();
+        await pane.getByText('图形已连接',{exact:true}).waitFor();
+        await verifyCanvas(pane.locator('canvas'));
+      }
     } else if(mode==='shared-invalid'){
       await frame.locator('#notice span').filter({hasText:'图形窗口地址无效'}).waitFor();
       assert.equal(await pane.isVisible(),false,'invalid fallback leaves no graph pane open');
@@ -233,13 +247,24 @@ async function verifyMode(browser,base,mode,sockets) {
       await verifyFit(canvas,'graphical-screen');
       const mobileTerminal=await frame.locator('#terminal-area').boundingBox(),mobileGraphics=await pane.boundingBox();
       assert(mobileTerminal.height>140&&mobileTerminal.y+mobileTerminal.height<=mobileGraphics.y+1,'narrow screens stack two independent panes');
+      if(mode==='shared-blocked'){
+        const old=sockets.clients.values().next().value;
+        await pane.locator('#graphical-detach').click();
+        await frame.locator('#notice span').filter({hasText:'已保留分屏画面'}).waitFor();
+        assert(sockets.clients.has(old),'a blocked detach keeps the existing socket');
+        assert.equal(await pane.isVisible(),true,'a blocked detach keeps the pane even when another shell is selected');
+      }
       await pane.locator('#graphical-close').click();
       assert.equal(await pane.isVisible(),false);
     }
-    const expected = mode.startsWith('shared-')
+    const inline = {method:'viewer.open',args:{port:5701}};
+    const detached = mode.startsWith('shared-')
       ? {method:'window.open',args:{view:'graphics',viewerPort:5701}}
-      : {method:'viewer.open',args:mode==='legacy'?{port:5701}:{port:5701,openInWindow:true}};
-    assert.deepEqual(await page.evaluate(()=>window.received.viewer),[expected]);
+      : {method:'viewer.open',args:{port:5701,openInWindow:true}};
+    const expected = mode==='shared-popup'?[inline,detached,inline]
+      : mode==='shared-blocked'?[detached,detached]
+      : [mode==='legacy'||mode==='shared-inline'?inline:detached];
+    assert.deepEqual(await page.evaluate(()=>window.received.viewer),expected);
     assert.deepEqual(errors,[]);
     console.log('PASS: '+mode+' viewer');
   } finally { await context.close(); }
@@ -312,7 +337,7 @@ async function verifyOutputPush(browser, base) {
   const browser=await chromium.launch({headless:true});
   try {
     const base='http://127.0.0.1:'+server.address().port;
-    for(const mode of ['legacy','popup','blocked','shared-popup','shared-blocked','shared-invalid']){
+    for(const mode of ['legacy','popup','blocked','shared-inline','shared-popup','shared-blocked','shared-invalid']){
       await verifyMode(browser,base,mode,sockets);
     }
     await verifyOutputPush(browser,base);
