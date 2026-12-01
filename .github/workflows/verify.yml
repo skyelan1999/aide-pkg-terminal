@@ -52,6 +52,7 @@ jobs:
       - run: npm run build
       - run: node test/browser-session-features.cjs
       - run: node test/browser-graphical-window.cjs
+      - run: node test/browser-compact-layout.cjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

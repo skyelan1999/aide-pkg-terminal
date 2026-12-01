@@ -74,6 +74,7 @@ main{height:calc(100vh - 44px)}
   .tools{justify-content:flex-start}
 }
 @media(max-width:640px){body.sidebar-open aside{top:44px}}
+@media(max-width:360px){.tools button,.tool-overflow summary{padding-inline:4px;font-size:10px}}
 </style></head><body>
 <header><button id="sidebar-toggle" aria-label="展开会话列表">☰</button><div class="logo">&gt;_</div><div><h1>设备终端</h1><p>连接设备，专注调试</p></div><span class="header-spacer"></span><span class="badge"><i id="backend-dot" class="dot"></i><span id="running-count">正在连接后台</span></span><button class="primary" id="new-top">＋ 新建会话</button></header>
 <main><aside><div class="section-label">连接管理 <span id="session-count">0 / 32</span></div><div class="session-search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4.5 4.5"/></svg><input id="session-search" placeholder="搜索名称或主机…" aria-label="搜索会话" autocomplete="off"></div><div class="filters" aria-label="筛选会话"><button type="button" data-filter="all" aria-pressed="true">全部</button><button type="button" data-filter="running" aria-pressed="false">运行中</button><button type="button" data-filter="ssh" aria-pressed="false">SSH</button><button type="button" data-filter="communication" aria-pressed="false">通信</button></div><div id="sessions" aria-label="会话列表"></div><button id="new-session">＋ 添加调试会话</button><div class="aside-note"><strong>工作区会话 · 后台保留</strong><p>关闭工作台后，连接继续保留。<br>停止 Aide 或停用插件会结束连接。</p></div></aside>
