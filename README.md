@@ -1,6 +1,6 @@
 # Terminal · Aide 设备终端工作台
 
-**当前正式版 1.8.11；1.8.12 处于候选验证。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
+**当前版本 1.8.12。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
 
 ## 中继交互性能（1.8.1）
 
@@ -12,15 +12,15 @@
 
 ## 安装与兼容
 
-1.8.10 的版本归档位于 `packages/v1.8.10/aide-pkg-terminal-v1.8.10.zip`，同目录提供 `SHA256SUMS`。导入前校验 `sha256sum -c SHA256SUMS`，然后在 Aide 的已安装插件详情中选择 ZIP 升级。历史版本可从 [GitHub Releases](https://github.com/skyelan1999/aide-pkg-terminal/releases) 获取。
+1.8.12 的版本归档位于 `packages/v1.8.12/aide-pkg-terminal-v1.8.12.zip`，同目录提供 `SHA256SUMS`。导入前校验 `sha256sum -c SHA256SUMS`，然后在 Aide 的已安装插件详情中选择 ZIP 升级。历史版本可从 [GitHub Releases](https://github.com/skyelan1999/aide-pkg-terminal/releases) 获取。
 
 需要 **Aide v0.1.18.0-RC3+**。市场元数据最低版本为 `0.1.18.0 RC3`，不提供降低门槛的 sourceCompatibility；旧 RC1 不应自动升级至此版本。手动 ZIP 导入不经过市场门槛，请先升级宿主。运行时 `sessionCopyVersion=1` 仍作复制入口二次检查。归档不打包 xauth/X Server，部署前提见下方说明。历史1.5.3归档保持不变。
 
 插件新标签页入口已移除；后台会话、日志及 Aide 管理能力继续保留。宿主界面变更需要更新 Aide main 源码构建，单独升级插件不会替换宿主界面。
 
-## 候选版工作台改进
+## 1.8.12 工作台改进
 
-1.8.12 候选将低频操作放入「更多操作」，「连接详情」默认收起，打开时悬浮显示且不压缩终端。独立窗口需要更新配套 Aide 宿主才能在排队繁忙时保留这次点击；旧宿主仍保留分屏回退。不会替换已发布的 1.8.11。
+1.8.12 将低频操作放入「更多操作」，「连接详情」默认收起，打开时悬浮显示且不压缩终端。独立窗口需要更新配套 Aide 宿主才能在排队繁忙时保留这次点击；旧宿主仍保留分屏回退。历史 1.8.11 发布归档保持不变。Windows 实机尚未验证，由使用者后续测试。
 
 ## 使用
 
