@@ -1,6 +1,6 @@
 {
   "id": "terminal",
-  "version": "1.8.13",
+  "version": "1.8.14",
   "minAideVersion": "0.1.18.0 RC3",
   "features": [
     "terminal-workbench-v1",
@@ -8,8 +8,8 @@
     "terminal-communications-v1",
     "terminal-relay-v1"
   ],
-  "sourceArchive": "packages/v1.8.13/aide-pkg-terminal-v1.8.13.zip",
+  "sourceArchive": "packages/v1.8.14/aide-pkg-terminal-v1.8.14.zip",
   "status": "Versioned release ZIP; Windows native verification NOT_RUN",
-  "sha256": "b90d0da6f5b84dbd2f33630befea2c5b1bd099705400e3df78f536de8034959a",
+  "sha256": "5cc214d274d7ccbdc97129bd0b5526fcf8e8ad33bf09c121e8ab0f9dc2ac4ccc",
   "bytes": 1328858
 }
