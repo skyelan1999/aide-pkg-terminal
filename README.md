@@ -1,6 +1,6 @@
 # Terminal · Aide 设备终端工作台
 
-**当前源码 1.8.13；已发布版本见 GitHub Releases。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
+**Terminal 1.8.13。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
 
 ## 中继交互性能（1.8.1）
 
@@ -12,11 +12,15 @@
 
 ## 安装与兼容
 
-1.8.12 的版本归档位于 `packages/v1.8.12/aide-pkg-terminal-v1.8.12.zip`，同目录提供 `SHA256SUMS`。导入前校验 `sha256sum -c SHA256SUMS`，然后在 Aide 的已安装插件详情中选择 ZIP 升级。历史版本可从 [GitHub Releases](https://github.com/skyelan1999/aide-pkg-terminal/releases) 获取。
+1.8.13 的版本归档位于 `packages/v1.8.13/aide-pkg-terminal-v1.8.13.zip`，同目录提供 `SHA256SUMS`。导入前校验 `sha256sum -c SHA256SUMS`，然后在 Aide 的已安装插件详情中选择 ZIP 升级。历史版本可从 [GitHub Releases](https://github.com/skyelan1999/aide-pkg-terminal/releases) 获取。
 
 需要 **Aide v0.1.18.0-RC3+**。市场元数据最低版本为 `0.1.18.0 RC3`，不提供降低门槛的 sourceCompatibility；旧 RC1 不应自动升级至此版本。手动 ZIP 导入不经过市场门槛，请先升级宿主。运行时 `sessionCopyVersion=1` 仍作复制入口二次检查。归档不打包 xauth/X Server，部署前提见下方说明。历史1.5.3归档保持不变。
 
 插件新标签页入口已移除；后台会话、日志及 Aide 管理能力继续保留。宿主界面变更需要更新 Aide main 源码构建，单独升级插件不会替换宿主界面。
+
+## 1.8.13 工作台改进
+
+会话标签位于控制栏上方，「最近输出」放在主控制栏。终端行列随窗口调整，X11 画面按可用空间等比缩放，不改变远端分辨率。完整的分屏与独立窗口双向切换需要包含 [Aide #1052](https://github.com/skyelan1999/aide/pull/1052) 的宿主。公开的 v0.1.19.0-RC6 不含这项支持，仍可使用图形分屏。Windows 实机未验证。
 
 ## 1.8.12 工作台改进
 
@@ -37,7 +41,7 @@ Aide 可按授权可见的会话调用 `terminal_session_capture`，包括 `scre
 
 直连和中继 SSH 的「自动启用图形窗口」都为会话分配独立、带认证的 X Server，支持 RViz 等 OpenGL 应用。远端应用可以访问该会话的专用画面，请核对 SSH 主机指纹。外部 DISPLAY 和自定义 Xauthority 继续使用受限转发。剪贴板需手动复制或粘贴。
 
-连接后，工具栏「图形分屏」让左边显示终端、右边显示图形，窄屏采用上下排列。支持独立窗口的 Aide 还会显示「独立图形窗口」，也可以从分屏标题栏点「独立打开」移出当前画面。弹窗受限时保留或打开分屏。切换视图只重新连接显示，不重启 SSH、X Server 或远程应用；关闭独立窗口后可从原终端重新打开分屏。
+连接后，在当前会话工具栏点「图形分屏」。空间充足时同一会话的终端与图形左右并列，窄屏采用上下排列。在支持独立窗口切换的 Aide 中，同一个按钮会在「独立图形窗口」与「切回分屏」之间切换。只改变当前会话的显示方式，不重启 SSH、X Server 或远程应用，也不关闭其他会话的图形窗口；独立窗口不可用时保留分屏。
 
 已结束、中断或连接失败的会话，可在顶部点击 **重新连接**。沿用原会话 ID、名称、目标、认证方式、私钥引用、中继配置、日志开关和对 Aide 的可见性，继续保留历史日志；密码/私钥口令仍需在终端重新输入。重新连接会创建新的远端连接或 Shell，不恢复上次 Shell 内存状态，也不自动重放旧命令。运行中禁用此按钮，连接失败后可再次手动重试。
 
