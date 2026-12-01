@@ -20,7 +20,7 @@
     return nonce;
    } catch (_) { /* Older or closing hosts retain the split fallback. */ }
   }
-  return {connect,async call(tool,args={},attachments=[]){await connect();if(!tools.includes(tool))throw Error('Tool not declared by this workbench');return request('tool.call',{tool,arguments:args,attachments});},viewer:args=>request('viewer.open',{arguments:args}),openWindow,reserveViewer,startTerminalOutput:args=>request('terminal.output.start',{arguments:args}),stopTerminalOutput:args=>request('terminal.output.stop',{arguments:args}),proposalStatus:proposalId=>request('proposal.status',{proposalId}),onEvent(fn){listeners.add(fn);return()=>listeners.delete(fn);},close(){revoke('Client closed; verify effects before retry');}};
+  return {connect,async call(tool,args={},attachments=[]){await connect();if(!tools.includes(tool))throw Error('Tool not declared by this workbench');return request('tool.call',{tool,arguments:args,attachments});},viewer:args=>request('viewer.open',{arguments:args}),openWindow,closeTerminalViewer:handle=>request('terminal.viewer.close',{arguments:{handle}}),reserveViewer,startTerminalOutput:args=>request('terminal.output.start',{arguments:args}),stopTerminalOutput:args=>request('terminal.output.stop',{arguments:args}),proposalStatus:proposalId=>request('proposal.status',{proposalId}),onEvent(fn){listeners.add(fn);return()=>listeners.delete(fn);},close(){revoke('Client closed; verify effects before retry');}};
  }
  window.AideWorkbenchClient={create};
 })();

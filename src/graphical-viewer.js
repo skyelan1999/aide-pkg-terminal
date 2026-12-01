@@ -24,7 +24,7 @@
     return copied;
   }
 
-  function connect(path, {screen, state, copy, clearOnDisconnect=false}) {
+  function connect(path, {screen, state, copy, clearOnDisconnect=false,onReady,onDisconnect}) {
     const url = socketURL(path);
     if (typeof AideTerminalRFB !== 'function') throw Error('图形组件未加载，请重新打开工作台');
     let clipboard = '', connected = true;
@@ -42,13 +42,14 @@
       screen.onpaste = null;
     };
     client.addEventListener('connect', () => {
-      if (connected) state.textContent = '图形已连接';
+      if (connected) {state.textContent = '图形已连接';onReady?.();}
     });
     client.addEventListener('disconnect', event => {
       if (!connected) return;
       clear();
       if (clearOnDisconnect) screen.replaceChildren();
       state.textContent = event.detail?.clean === false ? '图形窗口连接中断' : '图形窗口已断开';
+      onDisconnect?.();
     });
     client.addEventListener('clipboard', event => {
       if (!connected || typeof event.detail?.text !== 'string') return;
