@@ -9,7 +9,8 @@ html,body{margin:0;height:100%;background:#0b1018;color:#e1e9f5;font:14px system
 body{display:flex;flex-direction:column}
 header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:10px 14px;background:#142034;border-bottom:1px solid #26344a}
 header strong{font-weight:600}
-#viewer-state{margin-right:auto;color:#a2b4cc}
+#viewer-state{min-width:0;overflow-wrap:anywhere;margin-right:auto;color:#a2b4cc}
+#viewer-resolution{font-variant-numeric:tabular-nums;white-space:nowrap;color:#a2b4cc}
 button{border:1px solid #425472;background:#19283e;color:inherit;padding:5px 10px;border-radius:5px;cursor:pointer}
 button:focus-visible{outline:2px solid #8db2f9;outline-offset:2px}
 #viewer-screen{flex:1;min-height:0;min-width:0;overflow:hidden;background:#000}
@@ -18,6 +19,7 @@ button:focus-visible{outline:2px solid #8db2f9;outline-offset:2px}
 <header>
   <strong>Terminal 图形窗口</strong>
   <span id="viewer-state" role="status">正在连接图形窗口</span>
+  <small id="viewer-resolution" aria-label="远程分辨率" hidden></small>
   <button id="viewer-copy" type="button" hidden>复制远程剪贴板</button>
   <button id="viewer-close" type="button">关闭窗口</button>
 </header>
@@ -63,7 +65,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     return copied;
   }
 
-  function connect(path, {screen, state, copy, clearOnDisconnect=false}) {
+  function connect(path, {screen, state, copy,resolution,clearOnDisconnect=false,onReady,onDisconnect}) {
     const url = socketURL(path);
     if (typeof AideTerminalRFB !== 'function') throw Error('图形组件未加载，请重新打开工作台');
     let clipboard = '', connected = true;
@@ -72,6 +74,20 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
     const client = new AideTerminalRFB(screen, url, {credentials: {password: ''}});
     client.clipViewport = false;
     client.scaleViewport = true;
+    // Fit in CSS pixels at the actual per-window zoom/DPI; preserve the
+    // desktop's framebuffer resolution and its input-coordinate mapping.
+    client.resizeSession = false;
+    let resolutionObserver;
+    function updateResolution() {
+      const canvas=screen.querySelector('canvas');
+      if(!resolution)return;
+      resolution.hidden=!canvas?.width||!canvas.height;
+      resolution.textContent=resolution.hidden?'':canvas.width+' × '+canvas.height+' px';
+    }
+    if(resolution){
+      resolutionObserver=new MutationObserver(updateResolution);
+      resolutionObserver.observe(screen,{attributes:true,attributeFilter:['width','height'],childList:true,subtree:true});
+    }
     client.focusOnClick = true;
     const clear = () => {
       connected = false;
@@ -79,15 +95,18 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       copy.hidden = true;
       copy.onclick = null;
       screen.onpaste = null;
+      resolutionObserver?.disconnect();
+      if(resolution){resolution.hidden=true;resolution.textContent='';}
     };
     client.addEventListener('connect', () => {
-      if (connected) state.textContent = '图形已连接';
+      if (connected) {state.textContent = '图形已连接';updateResolution();onReady?.();}
     });
     client.addEventListener('disconnect', event => {
       if (!connected) return;
       clear();
       if (clearOnDisconnect) screen.replaceChildren();
       state.textContent = event.detail?.clean === false ? '图形窗口连接中断' : '图形窗口已断开';
+      onDisconnect?.();
     });
     client.addEventListener('clipboard', event => {
       if (!connected || typeof event.detail?.text !== 'string') return;
@@ -119,6 +138,12 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
 (() => {
   const state = document.getElementById('viewer-state');
   document.getElementById('viewer-close').onclick = () => window.close();
+  window.addEventListener('message',event=>{
+    // Sandboxed viewer has an opaque origin. Require both the real host origin
+    // and this view's unguessable one-use route before following a close signal.
+    if(event.origin!==location.origin||event.data?.type!=='aide.terminal.viewer.close'||event.data.route!==location.pathname)return;
+    window.close();
+  });
   try {
     const path = location.pathname.replace(/\/window$/, '/websockify');
     if (path === location.pathname) throw Error('图形窗口地址无效');
@@ -126,6 +151,7 @@ In order to be iterable, non-array objects must have a [Symbol.iterator]() metho
       screen: document.getElementById('viewer-screen'),
       state,
       copy: document.getElementById('viewer-copy'),
+      resolution: document.getElementById('viewer-resolution'),
       clearOnDisconnect: true,
     });
     window.addEventListener('pagehide', disconnect, {once:true});

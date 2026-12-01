@@ -12,6 +12,8 @@ const viewer = fs.readFileSync(path.join(root,'viewer.html'));
 const ticket = 'a'.repeat(64);
 const windowPath = '/plugin-viewer/'+ticket+'/window';
 const socketPath = '/plugin-viewer/'+ticket+'/websockify';
+const otherSocket='/plugin-viewer/'+'b'.repeat(64)+'/websockify';
+const otherWindow=otherSocket.replace('/websockify','/window');
 const framebuffer = {width:1280,height:800};
 const sessions = [
   {id:'a'.repeat(24),name:'X11 device',kind:'ssh',host:'fixture',port:22,username:'qa',cwd:'.',status:'running',x11Enabled:true,x11ViewerPort:5701},
@@ -19,13 +21,13 @@ const sessions = [
 ];
 
 function hostPage(mode) {
-  const fixtureSessions=mode==='push'?[{...sessions[0],relayEnabled:true},sessions[1]]:sessions;
+  const fixtureSessions=mode==='push'?[{...sessions[0],relayEnabled:true},sessions[1]]:mode==='shared-multi'?[sessions[0],{...sessions[0],id:'b'.repeat(24),name:'X11 other',x11ViewerPort:5702}]:sessions;
   return `<!doctype html><style>iframe{position:fixed;inset:0;width:100%;height:100%;border:0}</style>
 <iframe title="Terminal test frame" sandbox="allow-scripts allow-downloads" src="/workbench"></iframe>
 <script>
 const mode=${JSON.stringify(mode)}, sessions=${JSON.stringify(fixtureSessions)}, frame=document.querySelector('iframe');
 const sharedWindow=mode?.startsWith('shared-');
-window.received={viewer:[],intents:[],input:[],inputArgs:[],polls:[],outputStarts:[],outputStops:[]};
+window.received={viewer:[],intents:[],input:[],inputArgs:[],polls:[],outputStarts:[],outputStops:[],closed:[]};
 window.addEventListener('message',event=>{
   if(event.source!==frame.contentWindow||event.data?.type!=='aide.workbench.ready')return;
   const channel=new MessageChannel();
@@ -40,11 +42,13 @@ window.addEventListener('message',event=>{
     if(method==='viewer.open'||method==='window.open'){
       window.received.viewer.push({method,args});
       const sharedCall=method==='window.open';
-      const wantsPopup=sharedCall ? mode==='shared-popup'&&args.view==='graphics' : mode==='popup'&&args.openInWindow===true;
+      const port=sharedCall?args.viewerPort:args.port;
+      const destination=port===5702?${JSON.stringify(otherSocket)}:${JSON.stringify(socketPath)};
+      const wantsPopup=sharedCall ? ['shared-popup','shared-multi'].includes(mode)&&args.view==='graphics' : mode==='popup'&&args.openInWindow===true;
       if(wantsPopup){
         window.activated=navigator.userActivation.isActive;
         const popup=window.open('about:blank','_blank','popup,width=900,height=650');
-        if(popup){popup.opener=null;popup.location=${JSON.stringify(windowPath)};result.windowOpened=true;}
+        if(popup){popup.opener=null;popup.location=destination.replace('/websockify','/window');window.viewerPopups??={};window.viewerPopups[args.viewerPort]=popup;result.windowOpened=true;}
       }
       result.protocol=1;
       if(sharedCall){
@@ -53,11 +57,18 @@ window.addEventListener('message',event=>{
           result.windowOpened=window.received.intents.some(intent=>intent.active&&intent.nonce===e.data.viewerIntent);
         }
         result.windowOpened=result.windowOpened===true;
+        if(result.windowOpened)result.terminalViewerHandle='tv_'+args.viewerPort;
         if(!result.windowOpened)result.fallbackUrl=mode==='shared-invalid'?'/plugin-viewer/short/websockify':${JSON.stringify(socketPath)};
       }else{
         if(mode==='blocked')result.windowOpened=false;
-        result.url=${JSON.stringify(socketPath)};
+        result.url=destination;
       }
+    } else if(method==='terminal.viewer.close'){
+      window.received.closed.push(args.handle);
+      const child=window.viewerPopups?.[args.handle.slice(3)];
+      const route=(args.handle==='tv_5702'?${JSON.stringify(otherWindow)}:${JSON.stringify(windowPath)});
+      child?.postMessage({type:'aide.terminal.viewer.close',route},'*');
+      result.closed=true;
     } else if(method==='terminal.output.start'){
       window.received.outputStarts.push(args);
       if(mode==='push'&&window.received.outputStarts.length===1){
@@ -85,7 +96,7 @@ window.addEventListener('message',event=>{
   };
   frame.contentWindow.postMessage({type:'aide.workbench.connect',protocol:1,pluginId:'terminal',
     capabilities:['bridge.renew','daemon.detach',...(mode==='legacy'?[]:['viewer.window']),
-      ...(sharedWindow?['window.open']:[]),...(mode==='shared-reserve'?['terminal.viewer.intent']:[]),...(mode==='push'?['terminal.output']:[])],
+      ...(sharedWindow?['window.open','terminal.viewer.close']:[]),...(mode==='shared-reserve'?['terminal.viewer.intent']:[]),...(mode==='push'?['terminal.output']:[])],
     tools:['terminal_session_poll','terminal_session_input','terminal_session_resize']
   },'*',[channel.port2]);
 },{once:false});
@@ -141,7 +152,7 @@ async function verifyFit(canvas,screenId) {
   for(let attempt=0;attempt<20;attempt++){
     bounds=await canvas.evaluate((element,id)=>{
       const canvas=element.getBoundingClientRect();
-      const screen=element.ownerDocument.getElementById(id).getBoundingClientRect();
+      const screen=element.closest(id).getBoundingClientRect();
       return {
         fits:canvas.width>0&&canvas.height>0&&canvas.left>=screen.left-1&&
           canvas.top>=screen.top-1&&canvas.right<=screen.right+1&&canvas.bottom<=screen.bottom+1,
@@ -171,7 +182,7 @@ async function verifyPointer(page,canvas,sockets) {
 }
 
 async function verifyMode(browser,base,mode,sockets) {
-  const context=await browser.newContext({viewport:{width:1440,height:960}});
+  const context=await browser.newContext({viewport:{width:1440,height:960},deviceScaleFactor:2});
   try {
     await context.addInitScript(() => {
       window.copyWrites=[];
@@ -187,18 +198,12 @@ async function verifyMode(browser,base,mode,sockets) {
     await frame.locator('#detail-state').filter({hasText:'运行中'}).waitFor({state:'attached'});
     assert.equal(await pane.isVisible(),false,'initial X11 session leaves viewer closed');
     assert.deepEqual(await page.evaluate(()=>window.received.viewer),[]);
-    const popupMode=mode==='popup'||mode==='shared-popup';
+    const popupMode=mode==='shared-popup';
     const popupPromise=popupMode?page.waitForEvent('popup',{timeout:4000}):null;
-    if(mode==='legacy')assert.equal(await frame.locator('#graphical-window').isVisible(),false);
-    if(mode==='shared-popup'){
-      await button.click();
-      await pane.getByText('图形已连接',{exact:true}).waitFor();
-      await pane.locator('#graphical-detach').click();
-    }else if(popupMode||mode.includes('blocked')||mode==='shared-invalid'){
-      await frame.locator('#graphical-window').click();
-    }else{
-      await button.click();
-    }
+    await button.click();
+    await pane.getByText('图形已连接',{exact:true}).waitFor();
+    if(mode==='shared-popup'||mode==='shared-blocked'||mode==='shared-invalid')await button.click();
+    else if(mode==='legacy')assert(await button.isDisabled(),'older host offers split without a nonreturnable window');
     if(popupPromise){
       const popup=await popupPromise;
       popup.on('pageerror',error=>errors.push(error.message));
@@ -206,7 +211,10 @@ async function verifyMode(browser,base,mode,sockets) {
       await popup.getByText('图形已连接',{exact:true}).waitFor();
       const canvas=popup.locator('#viewer-screen canvas');
       await verifyCanvas(canvas);
-      await verifyFit(canvas,'viewer-screen');
+      await verifyFit(canvas,'#viewer-screen');
+      assert.equal(await popup.locator('#viewer-resolution').textContent(),'1280 × 800 px');
+      await popup.setViewportSize({width:500,height:380});
+      await verifyFit(canvas,'#viewer-screen');
       assert.equal(await popup.evaluate(()=>window.opener===null),true);
       assert.equal(await page.evaluate(()=>window.activated),true,'parent receives live browser activation');
       assert.equal(await pane.isVisible(),false);
@@ -229,10 +237,6 @@ async function verifyMode(browser,base,mode,sockets) {
         await pane.getByText('图形已连接',{exact:true}).waitFor();
         await verifyCanvas(pane.locator('canvas'));
       }
-    } else if(mode==='shared-invalid'){
-      await frame.locator('#notice span').filter({hasText:'图形窗口地址无效'}).waitFor();
-      assert.equal(await pane.isVisible(),false,'invalid fallback leaves no graph pane open');
-      assert.equal(sockets.clients.size,0,'invalid fallback creates no viewer connection');
     } else {
       try { await pane.waitFor(); } catch (error) {
         const notice=await frame.locator('#notice span').textContent();
@@ -243,7 +247,7 @@ async function verifyMode(browser,base,mode,sockets) {
       await pane.getByText('图形已连接',{exact:true}).waitFor();
       const canvas=pane.locator('canvas');
       await verifyCanvas(canvas);
-      await verifyFit(canvas,'graphical-screen');
+      await verifyFit(canvas,'.graphical-screen');
       assert.equal(await input.evaluate(el=>el===el.ownerDocument.activeElement),true,'viewer connection keeps keyboard focus');
       const terminal=await frame.locator('#terminal-area').boundingBox(),graphics=await pane.boundingBox();
       assert(terminal.width>200&&terminal.x+terminal.width<=graphics.x+1,'desktop panes do not overlap');
@@ -251,22 +255,27 @@ async function verifyMode(browser,base,mode,sockets) {
       await page.waitForFunction(()=>window.received.input.join('').includes('probe'));
       await verifyPointer(page,canvas,sockets);
       const workbench=page.frames().find(value=>value.url().endsWith('/workbench'));
-      await pane.locator('#graphical-copy').waitFor();
+      await pane.locator('[data-role=copy]').waitFor();
       assert.deepEqual(await workbench.evaluate(()=>window.copyWrites),[]);
       await frame.locator('#tabs button').filter({hasText:'Other shell'}).click();
-      assert.equal(await pane.isVisible(),true,'switching Shell retains the independent graphical pane');
+      assert.equal(await pane.isVisible(),false,'an unrelated shell never shows another session’s X11 display');
+      assert.equal(await pane.locator('canvas').count(),1,'switching tabs preserves the previous split connection');
+      await frame.locator('#tabs button').filter({hasText:'X11 device'}).click();
+      await pane.waitFor();
+      assert.equal(await pane.locator('[data-role=resolution]:visible').textContent(),'1280 × 800 px');
+      await page.setViewportSize({width:900,height:840});
+      await verifyFit(canvas,'.graphical-screen');
+      const narrowBodyTerminal=await frame.locator('#terminal-area').boundingBox(),narrowBodyGraphics=await pane.boundingBox();
+      assert(narrowBodyTerminal.y+narrowBodyTerminal.height<=narrowBodyGraphics.y+1,'the actual content width switches to stacking before the outer window does');
       await page.setViewportSize({width:390,height:840});
-      await verifyFit(canvas,'graphical-screen');
+      await verifyFit(canvas,'.graphical-screen');
       const mobileTerminal=await frame.locator('#terminal-area').boundingBox(),mobileGraphics=await pane.boundingBox();
       assert(mobileTerminal.height>140&&mobileTerminal.y+mobileTerminal.height<=mobileGraphics.y+1,'narrow screens stack two independent panes');
-      if(mode==='shared-blocked'){
-        const old=sockets.clients.values().next().value;
-        await pane.locator('#graphical-detach').click();
-        await frame.locator('#notice span').filter({hasText:'已保留分屏画面'}).waitFor();
-        assert(sockets.clients.has(old),'a blocked detach keeps the existing socket');
-        assert.equal(await pane.isVisible(),true,'a blocked detach keeps the pane even when another shell is selected');
+      if(mode==='shared-blocked'||mode==='shared-invalid'){
+        await frame.locator('#notice span').filter({hasText:'已保留此会话的分屏画面'}).waitFor();
+        assert.equal(await pane.isVisible(),true,'a blocked detach keeps the pane');
       }
-      await pane.locator('#graphical-close').click();
+      await pane.locator('[data-role=close]').click();
       assert.equal(await pane.isVisible(),false);
     }
     const inline = {method:'viewer.open',args:{port:5701}};
@@ -274,12 +283,56 @@ async function verifyMode(browser,base,mode,sockets) {
       ? {method:'window.open',args:{view:'graphics',viewerPort:5701}}
       : {method:'viewer.open',args:{port:5701,openInWindow:true}};
     const expected = mode==='shared-popup'?[inline,detached,inline]
-      : mode==='shared-blocked'?[detached,detached]
-      : [mode==='legacy'||mode==='shared-inline'?inline:detached];
+      : ['shared-blocked','shared-invalid'].includes(mode)?[inline,detached]:[inline];
     assert.deepEqual(await page.evaluate(()=>window.received.viewer),expected);
     assert.deepEqual(errors,[]);
     console.log('PASS: '+mode+' viewer');
   } finally { await context.close(); }
+}
+
+async function verifyMultipleSessions(browser,base){
+  const page=await browser.newPage();
+  try{
+    await page.goto(base+'/?mode=shared-multi');
+    const frame=page.frameLocator('iframe[title="Terminal test frame"]');
+    const pane=frame.locator('#graphical-pane'), toggle=frame.locator('#graphical');
+    const select=name=>frame.locator('#sessions button').filter({hasText:name}).click();
+    const split=async(name,selectFirst=true)=>{
+      if(selectFirst)await select(name);
+      await toggle.click();
+      const active=pane.locator('.graphical-instance:not([hidden])');
+      await active.locator('[data-role=title]').filter({hasText:name}).waitFor();
+      await active.getByText('图形已连接',{exact:true}).waitFor();
+    };
+    const detach=async()=>{
+      const opening=page.waitForEvent('popup');
+      await toggle.click();
+      const child=await opening;
+      await child.getByText('图形已连接',{exact:true}).waitFor();
+      await pane.waitFor({state:'hidden'});
+      return child;
+    };
+    await split('X11 device',false);
+    const a=await detach();
+    await split('X11 other');
+    const b=await detach();
+    assert(a.url().endsWith(windowPath));
+    assert(b.url().endsWith(otherWindow));
+    assert.equal(a.isClosed(),false);
+    await select('X11 device');
+    const closingA=a.waitForEvent('close',{timeout:6000});
+    await split('X11 device',false);
+    await closingA;
+    assert.equal(b.isClosed(),false);
+    await select('X11 other');
+    assert.equal(await pane.isVisible(),false);
+    assert.equal(await toggle.textContent(),'切回图形分屏');
+    await select('X11 device');
+    await pane.locator('.graphical-instance:not([hidden]) [data-role=title]').filter({hasText:'X11 device'}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.received.closed),['tv_5701']);
+    assert.deepEqual(await page.evaluate(()=>window.received.viewer.map(x=>x.args.port??x.args.viewerPort)),[5701,5701,5702,5702,5701]);
+    console.log('PASS: two X11 devices can detach; restoring one displays only its matching terminal and keeps the other window open');
+  }finally{await page.context().close();}
 }
 
 async function verifyOutputPush(browser, base) {
@@ -339,7 +392,7 @@ async function verifyQueuedViewerGesture(browser,base) {
     await pane.getByText('图形已连接',{exact:true}).waitFor();
     await frame.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea').press('x');
     await page.waitForFunction(()=>!!window.finishInput);
-    await pane.locator('#graphical-detach').click();
+    await frame.locator('#graphical').click();
     await page.waitForFunction(()=>window.received.intents.length===1);
     const intent=await page.evaluate(()=>window.received.intents[0]);
     assert.deepEqual([intent.view,intent.port,intent.active],['graphics',5701,true]);
@@ -360,7 +413,7 @@ async function verifyQueuedViewerGesture(browser,base) {
     const url=new URL(req.url,'http://127.0.0.1');
     res.setHeader('Content-Type','text/html; charset=utf-8');
     if(url.pathname==='/workbench'){res.end(workbench);return;}
-    if(url.pathname===windowPath){
+    if([windowPath,otherWindow].includes(url.pathname)){
       res.setHeader('Content-Security-Policy',`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ws://${req.headers.host}; sandbox allow-scripts`);
       res.end(viewer);return;
     }
@@ -368,16 +421,17 @@ async function verifyQueuedViewerGesture(browser,base) {
   });
   const sockets=new WebSocketServer({noServer:true});
   server.on('upgrade',(req,socket,head)=>{
-    if(req.url!==socketPath){socket.destroy();return;}
+    if(![socketPath,otherSocket].includes(req.url)){socket.destroy();return;}
     sockets.handleUpgrade(req,socket,head,mockRFB);
   });
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   const browser=await chromium.launch({headless:true,...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});
   try {
     const base='http://127.0.0.1:'+server.address().port;
-    for(const mode of ['legacy','popup','blocked','shared-inline','shared-popup','shared-blocked','shared-invalid']){
+    for(const mode of (process.env.ONLY_MULTI?[]:['legacy','popup','blocked','shared-inline','shared-popup','shared-blocked','shared-invalid'])){
       await verifyMode(browser,base,mode,sockets);
     }
+    await verifyMultipleSessions(browser,base);
     await verifyOutputPush(browser,base);
     await verifyQueuedViewerGesture(browser,base);
   } finally {

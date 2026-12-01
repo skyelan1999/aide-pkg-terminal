@@ -24,7 +24,7 @@
     return copied;
   }
 
-  function connect(path, {screen, state, copy, clearOnDisconnect=false}) {
+  function connect(path, {screen, state, copy,resolution,clearOnDisconnect=false,onReady,onDisconnect}) {
     const url = socketURL(path);
     if (typeof AideTerminalRFB !== 'function') throw Error('图形组件未加载，请重新打开工作台');
     let clipboard = '', connected = true;
@@ -33,6 +33,20 @@
     const client = new AideTerminalRFB(screen, url, {credentials: {password: ''}});
     client.clipViewport = false;
     client.scaleViewport = true;
+    // Fit in CSS pixels at the actual per-window zoom/DPI; preserve the
+    // desktop's framebuffer resolution and its input-coordinate mapping.
+    client.resizeSession = false;
+    let resolutionObserver;
+    function updateResolution() {
+      const canvas=screen.querySelector('canvas');
+      if(!resolution)return;
+      resolution.hidden=!canvas?.width||!canvas.height;
+      resolution.textContent=resolution.hidden?'':canvas.width+' × '+canvas.height+' px';
+    }
+    if(resolution){
+      resolutionObserver=new MutationObserver(updateResolution);
+      resolutionObserver.observe(screen,{attributes:true,attributeFilter:['width','height'],childList:true,subtree:true});
+    }
     client.focusOnClick = true;
     const clear = () => {
       connected = false;
@@ -40,15 +54,18 @@
       copy.hidden = true;
       copy.onclick = null;
       screen.onpaste = null;
+      resolutionObserver?.disconnect();
+      if(resolution){resolution.hidden=true;resolution.textContent='';}
     };
     client.addEventListener('connect', () => {
-      if (connected) state.textContent = '图形已连接';
+      if (connected) {state.textContent = '图形已连接';updateResolution();onReady?.();}
     });
     client.addEventListener('disconnect', event => {
       if (!connected) return;
       clear();
       if (clearOnDisconnect) screen.replaceChildren();
       state.textContent = event.detail?.clean === false ? '图形窗口连接中断' : '图形窗口已断开';
+      onDisconnect?.();
     });
     client.addEventListener('clipboard', event => {
       if (!connected || typeof event.detail?.text !== 'string') return;

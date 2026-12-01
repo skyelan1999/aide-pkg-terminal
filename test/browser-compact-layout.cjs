@@ -25,7 +25,7 @@ const {chromium} = require('playwright');
     });
     await page.route('https://compact-terminal.test/', route=>route.fulfill({contentType:'text/html',body:html}));
     await page.goto('https://compact-terminal.test/');
-    await page.locator('#graphical-window').waitFor();
+    await page.locator('#graphical').waitFor();
     const terminal = page.locator('#terminal-area'), show = page.locator('#inspector-toggle');
     const inspector = page.locator('#connection-inspector'), more = page.locator('#tool-overflow summary');
     const settings = page.locator('#display-settings');
@@ -33,12 +33,15 @@ const {chromium} = require('playwright');
       await page.setViewportSize({width,height:900});
       const bounds = await terminal.boundingBox();
       assert(await inspector.isHidden(),'details default hidden');
-      for (const id of ['new-top','graphical','graphical-window','find','interrupt','logging','logs','inspector-toggle']) {
+      for (const id of ['new-top','graphical','latest-output','find','interrupt','logging','logs','inspector-toggle']) {
         const box = await page.locator('#'+id).boundingBox();
         assert(box && box.x>=0 && box.x+box.width<=width+1,id+' in view at '+width);
       }
       assert(await page.locator('html').evaluate(e=>e.scrollWidth<=e.clientWidth+1),'no document overflow');
       const toolbar = await page.locator('.toolbar').boundingBox();
+      const tabs = await page.locator('#tabs').boundingBox();
+      assert(tabs&&tabs.y+tabs.height<=toolbar.y+1,'session tabs are above the controls');
+      assert.equal(await page.locator('#latest-output').evaluate(el=>el.closest('.tools')!==null),true);
       assert(toolbar.height <= (width>840?55:115),'compact toolbar at '+width);
       if(width>840)assert(bounds.width>width-240,'no reserved inspector width at '+width);
       await show.press('Enter');

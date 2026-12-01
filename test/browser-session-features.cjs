@@ -36,14 +36,14 @@ const out=process.env.AIDE_EVIDENCE_DIR||path.join(__dirname,'../.agent-state/se
     checks.push('copy settings has independent saved profile, empty history and visible row');
     await page.locator('[data-session-id="'+workspaceID+'"]').click();
     f.m.output(space,space.records.get(workspaceID),Buffer.from('demo@board:~/app$ old\r\nprevious command\r\n\x1b[32mdemo@board:~/app$\x1b[0m printf \"fixture\"\r\nfixture\r\ndemo@board:~/app$ '));
-    await openWorkbenchOverflow(page);await page.locator('#latest-output').click();
+    await page.locator('.tools > #latest-output').click();
     await page.waitForFunction(()=>document.getElementById('latest-output-status').textContent.includes('从最近'));
     assert.deepEqual(await page.locator('#latest-output-text').inputValue(),'demo@board:~/app$ printf "fixture"\nfixture\ndemo@board:~/app$ ');
     await page.locator('#latest-output-select').click();
     assert((await page.locator('#latest-output-text').evaluate(el=>el.selectionEnd-el.selectionStart))>0);
     await page.locator('#latest-output-close').click();
     await page.locator('[data-session-id="'+saved.id+'"]').click();
-    await openWorkbenchOverflow(page);await page.locator('#latest-output').click();
+    await page.locator('.tools > #latest-output').click();
     await page.waitForFunction(()=>document.getElementById('latest-output-status').textContent.includes('暂无'));
     assert.equal(await page.locator('#latest-output-text').inputValue(),'');
     await page.locator('#latest-output-close').click();

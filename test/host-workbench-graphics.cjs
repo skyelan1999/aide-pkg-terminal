@@ -55,11 +55,11 @@ async function until(fn,label,timeout=30000){const end=Date.now()+timeout;while(
   page.once('popup',value=>{popup=value;popup.on('pageerror',error=>errors.push(error.message));});
   await frame('#graphical').click();
   await until(async()=>popup||await frame('#graphical-pane').isVisible(),'graphical viewer opens from the toolbar',30000);
-  const screen=popup?popup.locator('#viewer-screen canvas'):frame('#graphical-screen canvas');
-  const state=popup?popup.locator('#viewer-state'):frame('#graphical-state');
+  const screen=popup?popup.locator('#viewer-screen canvas'):frame('#graphical-pane .graphical-instance:not([hidden]) canvas');
+  const state=popup?popup.locator('#viewer-state'):frame('#graphical-pane .graphical-instance:not([hidden]) [data-role=state]');
   await until(async()=>await screen.count()>0,'noVNC canvas');
   await until(async()=>(await state.textContent()).includes('图形已连接'),'noVNC connected',30000);
-  checks.push(popup?'viewer opens in its own scoped window':'viewer leaves the terminal visible beside it on older hosts');
+  checks.push(popup?'viewer opens in its own scoped window':'viewer leaves the matching terminal visible beside the split');
   if(popup)assert.equal(await popup.evaluate(()=>window.opener===null),true,'viewer has no opener access');
   assert.equal(await textarea.isVisible(),true,'terminal input remains visible');
   checks.push('noVNC connected through the host one-use viewer ticket proxy');

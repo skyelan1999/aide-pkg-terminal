@@ -1,6 +1,6 @@
 # Terminal · Aide 设备终端工作台
 
-**当前版本 1.8.12。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
+**当前源码 1.8.13；已发布版本见 GitHub Releases。** 图形窗口需要配套 Aide 宿主提供 viewer 代理与 Xvfb、x11vnc、openbox、websockify。基础功能兼容 **v0.1.18.0-RC3 或更高版本**。统一 Shell、SSH、Telnet、TCP、UDP 与串口调试工作台，提供常驻会话和日志，交互参考 [WindTerm](https://github.com/kingToolbox/WindTerm) 的会话列表、标签和日志组织。
 
 ## 中继交互性能（1.8.1）
 
@@ -188,6 +188,8 @@ Shell/SSH 命令、设备收发与日志仍沿用原会话机制；中继在线�
 双向 pipe 随接收端的 drain 暂停/恢复来源，保留半关闭，错误或关闭时清理两端；连接数超额时先拒绝再建后端。真实慢接收端回归在两个方向各发送 32 MiB，验证拥塞时来源暂停、队列受控和恢复后的长度/SHA256 一致。该观测不是所有 OS 的固定队列上限。保留 1.5.2 输入调度修复；安装/升级会结束现有设备连接，不自动重放输入。
 
 ## 1.8.0：MobaXterm 式开箱即用图形窗口（issue #42）
+
+会话标签位于控制栏上方。分屏按终端工作区实际宽度决定并排或上下排列，独立窗口与分屏均按可见面积等比缩放并显示 X11 帧的实际像素尺寸；不会为了适配窗口修改远端显示设置。「最近输出」显示所选会话的末尾内容，包括已结束会话的保留输出。「图形分屏」在终端旁显示同一会话的 X11 画面；配套宿主提供会话级图形窗口能力时，同一个按钮可切到独立窗口，再切回分屏。切换标签不会关闭其他会话的图形连接，且不会把别的设备画面显示到当前终端旁。旧宿主仍可用分屏，但不提供无法切回的独立窗口操作。
 
 新建 SSH 会话默认启用图形转发，无需安装 XQuartz/Xorg、无需填写 DISPLAY/Xauthority。插件在 Aide 运行环境内自动分配受管 Xvfb display、生成 0600 临时 Xauthority，并附带 openbox 窗口管理器、仅监听 127.0.0.1 的 x11vnc 与 websockify；会话重连时重建 display，结束后回收进程与 cookie。宿主按插件声明的 `workbench.viewer.protocol=1` 签发一次性 viewer 票据，并把同源 `/plugin-viewer/<ticket>/websockify` 反向代理到 loopback；CSP 只把 `connect-src` 钉到当前宿主确切 origin，沙箱保持 `allow-scripts allow-downloads` 且无 `allow-same-origin`。Workbench 内联 noVNC 1.4，支持 `scaleViewport` 缩放；远程剪贴板到达时提供“复制远程剪贴板”按钮（浏览器沙箱禁止无手势写剪贴板，点击后经用户手势写入），画布内 Ctrl+V 通过 paste 事件回填远端。图形窗口在独立面板打开，SSH 会话首次进入运行态时自动连接，终端与图形可分别关闭。
 同一版本把工具栏“终端设置”升级为逐会话全参数面板：名称、可见性、日志、行号/时间戳，SSH 的主机/端口/用户名/认证/私钥/X11，Telnet 终端类型与本地回显，TCP/UDP 目标与本地端口/组播，串口设备与波特率/数据位/停止位/校验/流控，起始目录以及中继地址/端口/密钥都可按当前会话修改；只提交实际变化的字段，连接类参数提示“重新连接后生效”，并提供“保存并重连”。
