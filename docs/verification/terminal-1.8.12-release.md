@@ -10,3 +10,5 @@
 - This plugin does not install the paired Aide host. Independent graphics handoff needs host viewer/window capabilities; fallback remains split pane.
 
 - Extracted release ZIP Linux arm64 suite: 84/84 PASS, loaded only bundled runtime dependencies.
+
+- Rebuilt with clean frozen npm ci; CI confirmed both Linux architectures produce identical archive before host compatibility README clarification.
