@@ -2,6 +2,7 @@
 (() => {
   const $ = id => document.getElementById(id), bridge = AideWorkbenchClient.create('terminal');
   const panes = new Map(), pendingInput = new Map();
+  let latestCopy = null;
   let sessionFilter = 'all', workspaceMode = 'local';
   let sessions = [], selected = null, polling = false, paused = true, connected = false, stopped = false, exportId = 0, relayConnecting = false, sessionReconnecting = false, sessionCopyCapable=false, copying=false;
   let relayExportSession = null;
@@ -267,7 +268,7 @@
     $('empty').hidden=!!rec;
     for(const id of ['new-top','new-empty','new-session'])$(id).disabled=!connected;
     for(const id of ['find','logs','logging'])$(id).disabled=!rec;
-    $('latest-output').disabled=!rec||!connected||paused;
+    $('latest-output').disabled=!rec||!connected||paused||latestCopy?.id===rec.id;
     $('copy-session').disabled=!rec||!connected||paused||copying||!sessionCopyCapable||rec.copyable===false;
     $('copy-session').title=sessionCopyCapable?'仅复制配置 or open an independent connection':'请更新配套 Aide 宿主后使用会话复制';
     $('reconnect-session').disabled=!rec||!connected||paused||running||rec.status==='starting'||sessionReconnecting||relayConnecting||rec.reconnectable===false;
@@ -371,7 +372,7 @@
     }
   }
   function select(id) {
-    if(id!==selected)outputFallbackId=null;
+    if(id!==selected){outputFallbackId=null;cancelLatestCopy();}
     selected=id;terminal(id);syncOutputWatch();render();document.body.classList.remove('sidebar-open');$('sidebar-toggle').setAttribute('aria-expanded','false');
     requestAnimationFrame(()=>{fitSelected();panes.get(id)?.term.focus();});
     if(!paused)poll();
@@ -569,7 +570,7 @@
   };
   $('delete-session').onclick=async()=>{
     const rec=current();if(!rec||!(await confirmAction('永久删除“'+rec.name+'”的会话记录、日志和采集文件？')))return;
-    try{await enqueue('delete',{id:rec.id});panes.get(rec.id)?.term.dispose();panes.get(rec.id)?.element.remove();panes.delete(rec.id);displayPrefs.delete(rec.id);try{localStorage.removeItem('aide.terminal.display.'+rec.id);}catch(_){}sessions=sessions.filter(s=>s.id!==rec.id);selected=null;if(sessions.length)select(sessions[0].id);else render();}
+    try{await enqueue('delete',{id:rec.id});panes.get(rec.id)?.term.dispose();panes.get(rec.id)?.element.remove();panes.delete(rec.id);displayPrefs.delete(rec.id);try{localStorage.removeItem('aide.terminal.display.'+rec.id);}catch(_){}sessions=sessions.filter(s=>s.id!==rec.id);cancelLatestCopy();selected=null;if(sessions.length)select(sessions[0].id);else render();}
     catch(error){fail(error);}
   };
   $('session-visible').onchange=async()=>{const rec=current();if(!rec)return;try{const result=await enqueue('visibility',{id:rec.id,visible:$('session-visible').checked});Object.assign(rec,result.session);render();}catch(error){render();fail(error);}};
@@ -692,34 +693,41 @@
   const find=forward=>{const pane=panes.get(selected);if(pane)pane.search[forward?'findNext':'findPrevious']($('search-input').value,{incremental:false});};
   $('search-input').oninput=()=>find(true);$('search-next').onclick=()=>find(true);$('search-prev').onclick=()=>find(false);
   $('search-input').onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();find(!event.shiftKey);}};
-  let latestRequest=0, latestSession=null;
-  const latestDialog=$('latest-output-dialog'),latestText=$('latest-output-text'),latestStatus=$('latest-output-status');
-  async function refreshLatestOutput(){
-    const rec=latestSession, request=++latestRequest;
-    if(!rec||!latestDialog.open)return;
-    latestText.value='';$('latest-output-select').disabled=true;$('latest-output-refresh').disabled=true;
-    latestStatus.textContent=rec.name+' · 正在读取…';
-    try{
-      const result=await enqueue('read',{id:rec.id,view:'latest'});
-      if(!latestDialog.open||request!==latestRequest)return;
-      if(result.view!=='latest')throw Error('当前终端插件未返回最近输出，请升级后重试');
-      latestText.value=result.text||'';
-      latestText.scrollTop=0;
-      const basis=!result.text?'暂无保留输出':result.basis==='prompt'?'从最近的 Shell 提示符开始':'未识别到 Shell 提示符，显示末尾';
-      latestStatus.textContent=rec.name+' · '+basis+(result.truncated?' · 已截断，只显示保留的末尾':'');
-      if(result.truncated&&result.prompt)latestStatus.textContent+='（起点：'+result.prompt+'）';
-      $('latest-output-select').disabled=!result.text;
-    }catch(error){if(latestDialog.open&&request===latestRequest)latestStatus.textContent=error.message;}
-    finally{if(latestDialog.open&&request===latestRequest)$('latest-output-refresh').disabled=false;}
+  function cancelLatestCopy(){
+    latestCopy=null;
+    $('latest-output-status').textContent='';
   }
-  $('latest-output').onclick=()=>{
-    const rec=current();if(!rec||!connected||paused)return;
-    latestSession={id:rec.id,name:rec.name};latestDialog.showModal();void refreshLatestOutput();
+  function copyLatestText(text){
+    // Aide intentionally disables the async Clipboard API in the workbench.
+    // Use only the browser's focused, transient user-gesture copy command.
+    if(!navigator.userActivation?.isActive||!document.hasFocus())return false;
+    const previous=document.activeElement,input=document.createElement('textarea');
+    input.value=text;input.readOnly=true;
+    input.style.cssText='position:fixed;left:-9999px;top:0;opacity:0;pointer-events:none';
+    document.body.append(input);
+    try{
+      input.focus({preventScroll:true});input.select();
+      return document.execCommand('copy');
+    }catch(_){return false;}
+    finally{input.remove();previous?.focus({preventScroll:true});}
+  }
+  $('latest-output').onclick=async event=>{
+    const rec=current();
+    if(!event.isTrusted||!navigator.userActivation?.isActive||!rec||!connected||paused||latestCopy)return;
+    const request=latestCopy={id:rec.id},status=$('latest-output-status'),button=$('latest-output');
+    const stillSelected=()=>latestCopy===request&&selected===request.id&&!stopped;
+    status.textContent='正在读取…';
+    button.disabled=true;
+    try{
+      const result=await enqueue('read',{id:request.id,view:'latest'});
+      if(!stillSelected())return;
+      if(result?.view!=='latest'||typeof result.text!=='string')throw Error('Invalid latest output');
+      status.textContent=!result.text?'暂无保留输出':copyLatestText(result.text)
+        ?(result.truncated?'已复制最近输出（已截断）':'已复制最近输出')
+        :'未能复制，请重新点击';
+    }catch(_){if(stillSelected())status.textContent='读取最近输出失败，请重试';}
+    finally{if(latestCopy===request){latestCopy=null;button.disabled=!current()||!connected||paused||stopped;}}
   };
-  $('latest-output-refresh').onclick=()=>void refreshLatestOutput();
-  $('latest-output-select').onclick=()=>{latestText.focus();latestText.select();};
-  $('latest-output-close').onclick=()=>latestDialog.close();
-  latestDialog.onclose=()=>{++latestRequest;latestSession=null;latestText.value='';latestStatus.textContent='';};
   $('logs').onclick=async()=>{
     const rec=current();if(!rec)return;const id=rec.id;
     $('logs-dialog').showModal();$('log-files').textContent='正在读取…';$('log-progress').textContent='';
