@@ -182,7 +182,7 @@ async function verifyPointer(page,canvas,sockets) {
 }
 
 async function verifyMode(browser,base,mode,sockets) {
-  const context=await browser.newContext({viewport:{width:1440,height:960}});
+  const context=await browser.newContext({viewport:{width:1440,height:960},deviceScaleFactor:2});
   try {
     await context.addInitScript(() => {
       window.copyWrites=[];
@@ -211,6 +211,9 @@ async function verifyMode(browser,base,mode,sockets) {
       await popup.getByText('图形已连接',{exact:true}).waitFor();
       const canvas=popup.locator('#viewer-screen canvas');
       await verifyCanvas(canvas);
+      await verifyFit(canvas,'#viewer-screen');
+      assert.equal(await popup.locator('#viewer-resolution').textContent(),'1280 × 800 px');
+      await popup.setViewportSize({width:500,height:380});
       await verifyFit(canvas,'#viewer-screen');
       assert.equal(await popup.evaluate(()=>window.opener===null),true);
       assert.equal(await page.evaluate(()=>window.activated),true,'parent receives live browser activation');
@@ -259,6 +262,11 @@ async function verifyMode(browser,base,mode,sockets) {
       assert.equal(await pane.locator('canvas').count(),1,'switching tabs preserves the previous split connection');
       await frame.locator('#tabs button').filter({hasText:'X11 device'}).click();
       await pane.waitFor();
+      assert.equal(await pane.locator('[data-role=resolution]:visible').textContent(),'1280 × 800 px');
+      await page.setViewportSize({width:900,height:840});
+      await verifyFit(canvas,'.graphical-screen');
+      const narrowBodyTerminal=await frame.locator('#terminal-area').boundingBox(),narrowBodyGraphics=await pane.boundingBox();
+      assert(narrowBodyTerminal.y+narrowBodyTerminal.height<=narrowBodyGraphics.y+1,'the actual content width switches to stacking before the outer window does');
       await page.setViewportSize({width:390,height:840});
       await verifyFit(canvas,'.graphical-screen');
       const mobileTerminal=await frame.locator('#terminal-area').boundingBox(),mobileGraphics=await pane.boundingBox();

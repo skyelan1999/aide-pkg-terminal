@@ -15,6 +15,7 @@
       screen: document.getElementById('viewer-screen'),
       state,
       copy: document.getElementById('viewer-copy'),
+      resolution: document.getElementById('viewer-resolution'),
       clearOnDisconnect: true,
     });
     window.addEventListener('pagehide', disconnect, {once:true});

@@ -23,9 +23,9 @@
   // but a bounded burst lets a waiting poll/export make progress as well.
   const requests = {input: [], normal: []};
   let dispatching = false, inputBurst = 0;
-  function enqueue(tool, args={}, skipReadbackWait=false) {
+  function enqueue(tool, args={}, skipReadbackWait=false, resizeSerial) {
     return new Promise((resolve,reject)=>{
-      requests[tool==='input'?'input':'normal'].push({tool,args,skipReadbackWait,resolve,reject});
+      requests[tool==='input'?'input':'normal'].push({tool,args,skipReadbackWait,resizeSerial,resolve,reject});
       if(!dispatching){dispatching=true;queueMicrotask(dispatch);}
     });
   }
@@ -50,6 +50,9 @@
           // Resolve the offset at dispatch, after earlier queued polls finish.
           // Older daemons remain compatible until they advertise readback.
           let args=job.args;
+          if(job.tool==='resize'&&job.resizeSerial&&(selected!==args.id||panes.get(args.id)?.resizeSerial!==job.resizeSerial)){
+            job.resolve(null);continue;
+          }
           if(job.tool==='input'&&inputReadback&&panes.has(args.id)){
             args={...args,offset:panes.get(args.id).offset};
             if(inputReadbackFast){
@@ -104,7 +107,7 @@
     });
     // Do not let a terminal silently request browser clipboard access (OSC 52).
     term.parser.registerOscHandler(52,()=>true);
-    const state={term,fit,search,element,gutter,offset:0,cols:0,rows:0,timestamps:new Map(),pendingTimestamp:null};
+    const state={term,fit,search,element,gutter,offset:0,cols:0,rows:0,resizeSerial:0,timestamps:new Map(),pendingTimestamp:null};
     term.onLineFeed(()=>{const active=term.buffer.active,row=active.baseY+active.cursorY;state.timestamps.set(row,state.pendingTimestamp||new Date());while(state.timestamps.size>12000)state.timestamps.delete(state.timestamps.keys().next().value);});
     term.onScroll(viewportY=>scheduleGutter(id,viewportY));term.element?.querySelector('.xterm-viewport')?.addEventListener('scroll',()=>scheduleGutter(id),{passive:true});term.onWriteParsed(()=>scheduleGutter(id));panes.set(id,state);applyDisplayPrefs(id,state);return state;
   }
@@ -321,7 +324,7 @@
     $('graphical-pane').append(element);
     try {
       view.disconnect=AideTerminalViewer.connect(url,{
-        screen:element.querySelector('.graphical-screen'),state:role('state'),copy:role('copy'),
+        screen:element.querySelector('.graphical-screen'),state:role('state'),copy:role('copy'),resolution:role('resolution'),
         clearOnDisconnect:true,onReady:()=>{view.ready=true;clearTimeout(timer);resolveReady?.();render();},onDisconnect:()=>{view.ready=false;clearTimeout(timer);rejectReady?.(Error('分屏连接未成功，已保留此会话的独立窗口'));render();}
       });
     } catch(error){clearTimeout(timer);element.remove();throw error;}
@@ -353,7 +356,7 @@
       preparedSplit=openGraphicalSplit(rec,port,granted.url,prior?.kind==='window');
       if(prior?.kind==='window'){
         await preparedSplit.waitReady;
-        if(!viewerSession(id,port)||graphicalViews.get(id)!==prior)return;
+        if(!viewerSession(id,port)||graphicalViews.get(id)!==prior||!preparedSplit.ready)return;
         const result=await enqueue('__viewerClose',{handle:prior.handle});
         if(result?.closed!==true)throw Error('无法关闭此会话的独立窗口');
         if(!viewerSession(id,port))return;
@@ -375,13 +378,19 @@
   }
   let resizeTimer;
   function fitSelected() {
-    const rec=current(),pane=panes.get(selected);if(!pane||!rec)return;
+    const id=selected,rec=current(),pane=panes.get(id);if(!pane||!rec||!pane.element.clientWidth||!pane.element.clientHeight)return;
     $('tabs').querySelector('.active')?.scrollIntoView({block:'nearest',inline:'nearest'});
-    pane.fit.fit();renderGutter(selected);$('dimensions').textContent=pane.term.cols+' × '+pane.term.rows;
+    pane.fit.fit();renderGutter(id);$('dimensions').textContent=pane.term.cols+' × '+pane.term.rows;
     const cols=Math.max(20,Math.min(400,pane.term.cols)),rows=Math.max(5,Math.min(200,pane.term.rows));
+    clearTimeout(resizeTimer);
     if(cols===pane.cols&&rows===pane.rows)return;
-    pane.cols=cols;pane.rows=rows;clearTimeout(resizeTimer);
-    resizeTimer=setTimeout(()=>{if(!paused&&rec.status==='running')enqueue('resize',{id:rec.id,cols,rows}).catch(fail);},180);
+    const serial=++pane.resizeSerial;
+    resizeTimer=setTimeout(()=>{
+      if(paused||selected!==id||current()?.status!=='running'||serial!==pane.resizeSerial)return;
+      enqueue('resize',{id,cols,rows},false,serial).then(result=>{
+        if(result!==null&&serial===pane.resizeSerial){pane.cols=cols;pane.rows=rows;}
+      }).catch(fail);
+    },180);
   }
   async function poll() {
     if(paused||stopped)return;
